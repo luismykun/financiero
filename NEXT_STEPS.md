@@ -52,6 +52,25 @@ npm.cmd config get registry
 9. Añadir inventario, mantenimiento y documentos.
 10. Validar PWA en iPhone Safari.
 
+## Estado actualizado — 2026-12-02
+
+- Repositorio Git local inicializado en la rama `main`.
+- Primer commit creado: `1ff385f feat: base local-first CASA y fase 1 financiera`.
+- Identidad Git disponible: `luismykun`.
+- No se pudo completar `npm install`: el entorno no resuelve `registry.npmjs.org`.
+- No se pudo conectar con GitHub: el entorno no resuelve `github.com`.
+- El navegador GitHub muestra una pantalla de inicio de sesión pendiente de una sesión/autenticación activa del usuario.
+
+## Comandos pendientes en un entorno con DNS disponible
+
+```bat
+npm.cmd install --no-audit --no-fund
+npm.cmd run test
+npm.cmd run build
+git remote add origin https://github.com/luismykun/financiero.git
+git push -u origin main
+```
+
 ## Reglas para la siguiente IA
 
 - Respetar céntimos enteros para cualquier importe.

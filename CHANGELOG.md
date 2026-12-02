@@ -10,6 +10,13 @@
 - Configurada base PWA.
 - Añadidos tests iniciales de céntimos, disponible y equivalencias.
 
+## 2026-12-02
+
+- Inicializado repositorio Git local en la rama `main`.
+- Creado el primer commit `1ff385f` con la base de CASA.
+- Comprobada la identidad Git del usuario.
+- Detectado bloqueo de red DNS para npm y GitHub: no se pudo instalar dependencias ni subir el código.
+
 ## Pendiente verificable
 
 - Completar instalación de npm: PowerShell bloquea scripts y los procesos lanzados desde `cmd.exe` no finalizaron dentro del timeout.
