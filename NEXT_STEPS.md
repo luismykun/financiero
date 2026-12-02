@@ -61,6 +61,16 @@ npm.cmd config get registry
 - No se pudo conectar con GitHub: el entorno no resuelve `github.com`.
 - El navegador GitHub muestra una pantalla de inicio de sesión pendiente de una sesión/autenticación activa del usuario.
 
+## Diagnóstico actualizado — 2026-12-02
+
+- Node encontrado en `C:\Users\lcaballerotito\src\node\node.exe`.
+- Versión confirmada: Node.js 24.21.0.
+- npm confirmado en `C:\Users\lcaballerotito\src\node\npm.cmd`, versión 11.19.0.
+- La instalación no pudo completarse porque Windows no resuelve `registry.npmjs.org`.
+- Consultar DNS público mediante `1.1.1.1` también excedió el timeout.
+- No hay proxy HTTP/HTTPS configurado en las variables de entorno.
+- No se creó `node_modules` ni `package-lock.json` dentro del proyecto.
+
 ## Comandos pendientes en un entorno con DNS disponible
 
 ```bat
