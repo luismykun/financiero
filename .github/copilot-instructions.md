@@ -11,6 +11,7 @@
 - Mantener español como idioma actual y estructura preparada para italiano.
 
 ## Próxima implementación prioritaria
+
 - Motor avanzado de presupuestos por categoría y flujo de caja.
 - Próximos pagos y reservas mínimas.
 - Exportación/importación/restauración completa.

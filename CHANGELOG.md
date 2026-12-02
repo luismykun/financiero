@@ -1,6 +1,7 @@
 # Registro de desarrollo CASA
 
 ## 2026-12-01
+
 - Creada base React + TypeScript + Vite.
 - Añadido almacenamiento IndexedDB mediante Dexie.
 - Implementados ingresos, gastos variables y gastos fijos.
