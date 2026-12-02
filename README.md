@@ -2,6 +2,8 @@
 
 Aplicación web progresiva (**PWA**), **local-first** y privada, diseñada mobile-first para usar cómodamente desde un **iPhone** (instalable desde Safari mediante *Añadir a pantalla de inicio*) y funcionar sin conexión.
 
+🌐 **Enlace directo para instalar en iPhone:** https://luismykun.github.io/financiero/
+
 ## Qué incluye CASA
 
 ### Finanzas e Inteligencia Presupuestaria
