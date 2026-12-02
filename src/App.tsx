@@ -1,136 +1,346 @@
+import { useEffect, useMemo, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { useMemo, useState } from 'react'
-import { Euro, Home, Plus, ReceiptText, Settings, Sun, Moon, TrendingUp, Wallet } from 'lucide-react'
-import { db, type Transaction } from './db'
-import { calculateAvailable, money, monthlyEquivalent, safeLimits, toCents, type Frequency } from './finance'
+import {
+  Building2,
+  Home,
+  Moon,
+  ReceiptText,
+  Settings,
+  Sun,
+  TrendingUp,
+  WifiOff
+} from 'lucide-react'
+import { db, DEFAULT_CONFIG, ensureDefaultConfig } from './db/database'
+import {
+  calculateCashFlowForecast,
+  calculateCategoryBudgets,
+  calculateMonthlySummary,
+  calculateSafeSpendingLimits,
+  shiftYearMonth,
+  toYearMonth
+} from './engine/financeEngine'
+import { generateFinancialInsights } from './engine/insightsEngine'
+import { clearAllData } from './engine/backup'
+import { tr } from './i18n/translations'
+import type { FixedExpense, Transaction } from './types/models'
+import { DashboardTab } from './components/DashboardTab'
+import { FinanceTab } from './components/FinanceTab'
+import { BudgetTab } from './components/BudgetTab'
+import { HouseTab, type HouseSection } from './components/HouseTab'
+import { SettingsTab } from './components/SettingsTab'
+import { FixedExpenseModal, TransactionModal } from './components/QuickModals'
 
-type Tab = 'inicio' | 'movimientos' | 'presupuesto' | 'ajustes'
-
-const categories = ['Alimentación', 'Restaurantes', 'Transporte', 'Hogar', 'Compras', 'Ocio', 'Salud', 'Otros']
+type MainTab = 'home' | 'finance' | 'budget' | 'house' | 'settings'
 
 export default function App() {
+  const [tab, setTab] = useState<MainTab>('home')
+  const [houseSection, setHouseSection] = useState<HouseSection>('utilities')
+  const [yearMonth, setYearMonth] = useState(() => toYearMonth(new Date()))
+  const [toast, setToast] = useState('')
+  const [offline, setOffline] = useState(() => !navigator.onLine)
+
+  const [txModalMode, setTxModalMode] = useState<'expense' | 'income' | null>(null)
+  const [editingTx, setEditingTx] = useState<Transaction | null>(null)
+  const [fixedModalOpen, setFixedModalOpen] = useState(false)
+  const [editingFixed, setEditingFixed] = useState<FixedExpense | null>(null)
+
+  useEffect(() => {
+    void ensureDefaultConfig(db)
+    const onOnline = () => setOffline(false)
+    const onOffline = () => setOffline(true)
+    window.addEventListener('online', onOnline)
+    window.addEventListener('offline', onOffline)
+    return () => {
+      window.removeEventListener('online', onOnline)
+      window.removeEventListener('offline', onOffline)
+    }
+  }, [])
+
+  const config = useLiveQuery(() => db.config.get('default')) ?? DEFAULT_CONFIG
   const transactions = useLiveQuery(() => db.transactions.toArray()) ?? []
-  const [tab, setTab] = useState<Tab>('inicio')
-  const [dark, setDark] = useState(false)
-  const [modal, setModal] = useState<'income' | 'expense' | 'fixed' | null>(null)
-  const [message, setMessage] = useState('')
+  const fixedExpenses = useLiveQuery(() => db.fixedExpenses.toArray()) ?? []
+  const budgetSettings = useLiveQuery(() => db.budgetSettings.toArray()) ?? []
+  const utilities = useLiveQuery(() => db.utilities.toArray()) ?? []
+  const pelletPurchases = useLiveQuery(() => db.pelletPurchases.toArray()) ?? []
+  const pelletUsages = useLiveQuery(() => db.pelletUsages.toArray()) ?? []
+  const inventory = useLiveQuery(() => db.inventory.toArray()) ?? []
+  const maintenanceItems = useLiveQuery(() => db.maintenanceItems.toArray()) ?? []
+  const maintenanceLogs = useLiveQuery(() => db.maintenanceLogs.toArray()) ?? []
+  const documents = useLiveQuery(() => db.documents.toArray()) ?? []
 
-  const now = new Date()
-  const month = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`
-  const monthTransactions = transactions.filter(t => t.date.startsWith(month))
-  const income = monthTransactions.filter(t => t.type === 'income').reduce((sum, t) => sum + t.amountCents, 0)
-  const variable = monthTransactions.filter(t => t.type === 'expense' && !t.recurring).reduce((sum, t) => sum + t.amountCents, 0)
-  const fixed = monthTransactions.filter(t => t.type === 'expense' && t.recurring).reduce((sum, t) => sum + monthlyEquivalent(t.amountCents, t.frequency ?? 'monthly'), 0)
-  const available = calculateAvailable({ incomeCents: income, fixedCents: fixed, variableCents: variable })
-  const limits = safeLimits(available)
+  const lang = config.language
+  const dark = config.theme === 'dark'
 
-  const categoryTotals = useMemo(() => categories.map(category => ({
-    category,
-    amountCents: monthTransactions.filter(t => t.type === 'expense' && t.category === category).reduce((sum, t) => sum + t.amountCents, 0)
-  })).filter(item => item.amountCents > 0), [transactions, month])
+  const summary = useMemo(
+    () => calculateMonthlySummary({ yearMonth, transactions, fixedExpenses, config }),
+    [yearMonth, transactions, fixedExpenses, config]
+  )
 
-  return <div className={dark ? 'app dark' : 'app'}>
-    <header>
-      <div><span className="eyebrow">CASA</span><h1>{tab === 'inicio' ? 'Resumen familiar' : tab === 'movimientos' ? 'Movimientos' : tab === 'presupuesto' ? 'Presupuesto' : 'Ajustes'}</h1></div>
-      <button className="icon-button" aria-label="Cambiar tema" onClick={() => setDark(v => !v)}>{dark ? <Sun size={20}/> : <Moon size={20}/>}</button>
-    </header>
+  const limits = useMemo(
+    () => calculateSafeSpendingLimits({ summary, transactions, config }),
+    [summary, transactions, config]
+  )
 
-    <main>
-      {tab === 'inicio' && <>
-        <section className="safe-card">
-          <div className="safe-label"><Wallet size={18}/> Dinero seguro disponible hoy</div>
-          <strong>{money(limits.dailyCents)}</strong>
-          <p>{available >= 0 ? 'Tienes margen para gastar con prudencia.' : 'Los compromisos registrados exceden los ingresos.'}</p>
-          <div className="safe-meta"><span><b>{money(limits.weeklyCents)}</b> / semana</span><span><b>{money(available)}</b> disponible</span></div>
-        </section>
+  const categoryBudgets = useMemo(
+    () =>
+      calculateCategoryBudgets({
+        summary,
+        transactions,
+        fixedExpenses,
+        budgetSettings,
+        config
+      }),
+    [summary, transactions, fixedExpenses, budgetSettings, config]
+  )
 
-        <section className="quick-actions">
-          <button onClick={() => setModal('expense')}><span className="action-icon expense"><Plus size={20}/></span><b>Gasto</b></button>
-          <button onClick={() => setModal('income')}><span className="action-icon income"><Euro size={20}/></span><b>Ingreso</b></button>
-          <button onClick={() => setModal('fixed')}><span className="action-icon fixed"><ReceiptText size={20}/></span><b>Recibo fijo</b></button>
-        </section>
+  const cashFlow = useMemo(
+    () => calculateCashFlowForecast({ yearMonth, transactions, fixedExpenses, config }),
+    [yearMonth, transactions, fixedExpenses, config]
+  )
 
-        <section className="section-head"><h2>Este mes</h2><span>{month}</span></section>
-        <div className="metrics">
-          <article><span>Ingresos</span><strong className="positive">{money(income)}</strong></article>
-          <article><span>Gastos fijos</span><strong>{money(fixed)}</strong></article>
-          <article><span>Variables</span><strong>{money(variable)}</strong></article>
-          <article><span>Ahorro disponible</span><strong>{money(available)}</strong></article>
-        </div>
+  const insights = useMemo(
+    () =>
+      generateFinancialInsights({
+        yearMonth,
+        transactions,
+        fixedExpenses,
+        budgetSettings,
+        utilities,
+        config,
+        lang,
+        summary,
+        limits,
+        categoryBudgets
+      }),
+    [
+      yearMonth,
+      transactions,
+      fixedExpenses,
+      budgetSettings,
+      utilities,
+      config,
+      lang,
+      summary,
+      limits,
+      categoryBudgets
+    ]
+  )
 
-        <section className="insight-card">
-          <div className="insight-icon"><TrendingUp size={20}/></div>
-          <div><b>Primer análisis inteligente</b><p>{transactions.length < 3 ? 'Aún hay pocos datos para comparar hábitos. Sigue registrando movimientos para obtener recomendaciones reales.' : 'CASA está calculando recomendaciones basadas únicamente en tus movimientos registrados.'}</p></div>
-        </section>
-
-        {categoryTotals.length > 0 && <section className="category-card"><h2>Gastos por categoría</h2>{categoryTotals.map(item => {
-          const width = variable ? Math.max(5, Math.round(item.amountCents / variable * 100)) : 0
-          return <div className="category-row" key={item.category}><div><span>{item.category}</span><b>{money(item.amountCents)}</b></div><div className="bar"><i style={{width: `${width}%`}} /></div></div>
-        })}</section>}
-      </>}
-
-      {tab === 'movimientos' && <>
-        <button className="primary full" onClick={() => setModal('expense')}><Plus size={18}/> Registrar gasto</button>
-        <section className="transaction-list">
-          {[...monthTransactions].reverse().map(t => <article key={t.id}><span className={t.type === 'income' ? 'tx-icon income' : 'tx-icon expense'}>{t.type === 'income' ? <TrendingUp size={18}/> : <ReceiptText size={18}/>}</span><div><b>{t.description}</b><small>{t.category} · {t.date}</small></div><strong className={t.type === 'income' ? 'positive' : ''}>{t.type === 'income' ? '+' : '-'}{money(t.amountCents)}</strong></article>)}
-          {monthTransactions.length === 0 && <div className="empty">Todavía no hay movimientos este mes.</div>}
-        </section>
-      </>}
-
-      {tab === 'presupuesto' && <>
-        <section className="budget-hero"><span>Presupuesto disponible</span><strong>{money(available)}</strong></section>
-        {categories.map(category => {
-          const spent = categoryTotals.find(x => x.category === category)?.amountCents ?? 0
-          return <article className="budget-row" key={category}><div><b>{category}</b><span>{money(spent)} gastado</span></div><i><b style={{width: `${spent ? Math.min(100, spent / Math.max(available, 1) * 100) : 0}%`}} /></i></article>
-        })}
-      </>}
-
-      {tab === 'ajustes' && <>
-        <section className="settings-card"><h2>Datos privados</h2><p>Los registros se guardan únicamente en este dispositivo mediante IndexedDB.</p><button className="secondary full" onClick={async () => {
-          const data = await db.transactions.toArray()
-          const blob = new Blob([JSON.stringify({ app: 'CASA', version: 1, exportedAt: new Date().toISOString(), data }, null, 2)], {type: 'application/json'})
-          const url = URL.createObjectURL(blob); const a = document.createElement('a'); a.href = url; a.download = `CASA-backup-${month}.json`; a.click(); URL.revokeObjectURL(url)
-        }}>Exportar copia de seguridad</button></section>
-        <section className="settings-card"><h2>Privacidad</h2><p>Sin cuentas externas, publicidad o envío automático de datos financieros.</p></section>
-      </>}
-    </main>
-
-    <nav>
-      <button className={tab === 'inicio' ? 'active' : ''} onClick={() => setTab('inicio')}><Home size={21}/><span>Inicio</span></button>
-      <button className={tab === 'movimientos' ? 'active' : ''} onClick={() => setTab('movimientos')}><ReceiptText size={21}/><span>Movimientos</span></button>
-      <button className={tab === 'presupuesto' ? 'active' : ''} onClick={() => setTab('presupuesto')}><TrendingUp size={21}/><span>Presupuesto</span></button>
-      <button className={tab === 'ajustes' ? 'active' : ''} onClick={() => setTab('ajustes')}><Settings size={21}/><span>Ajustes</span></button>
-    </nav>
-
-    {modal && <TransactionModal type={modal} onClose={() => setModal(null)} onSaved={(text) => {setMessage(text); setTimeout(() => setMessage(''), 2500)}} />}
-    {message && <div className="toast">{message}</div>}
-  </div>
-}
-
-function TransactionModal({ type, onClose, onSaved }: { type: 'income' | 'expense' | 'fixed', onClose: () => void, onSaved: (text: string) => void }) {
-  const [description, setDescription] = useState(type === 'income' ? 'Nómina' : '')
-  const [amount, setAmount] = useState('')
-  const [category, setCategory] = useState(type === 'income' ? 'Salario' : type === 'fixed' ? 'Hogar' : 'Alimentación')
-  const [date, setDate] = useState(new Date().toISOString().slice(0, 10))
-  const [frequency, setFrequency] = useState<Frequency>('monthly')
-
-  async function submit(event: React.FormEvent) {
-    event.preventDefault()
-    const cents = toCents(Number(amount.replace(',', '.')))
-    if (!Number.isFinite(cents) || cents <= 0) return
-    const transaction: Transaction = { type: type === 'income' ? 'income' : 'expense', amountCents: cents, description: description.trim() || (type === 'income' ? 'Ingreso' : 'Gasto'), category, date, recurring: type === 'fixed', frequency: type === 'fixed' ? frequency : undefined, createdAt: Date.now() }
-    await db.transactions.add(transaction)
-    onSaved(type === 'income' ? 'Ingreso registrado' : type === 'fixed' ? 'Recibo fijo registrado' : 'Gasto registrado')
-    onClose()
+  function showToast(text: string) {
+    setToast(text)
+    window.setTimeout(() => setToast(''), 2800)
   }
 
-  return <div className="overlay" role="dialog" aria-modal="true"><form className="modal" onSubmit={submit}>
-    <div className="modal-head"><h2>{type === 'income' ? 'Añadir ingreso' : type === 'fixed' ? 'Añadir gasto fijo' : 'Añadir gasto'}</h2><button type="button" onClick={onClose}>×</button></div>
-    <label>Importe<div className="amount-input"><Euro size={19}/><input value={amount} onChange={e => setAmount(e.target.value)} inputMode="decimal" placeholder="0,00" required /></div></label>
-    <label>Concepto<input value={description} onChange={e => setDescription(e.target.value)} placeholder="Ej. Compra semanal" /></label>
-    <label>Categoría<select value={category} onChange={e => setCategory(e.target.value)}>{(type === 'income' ? ['Salario', 'Otros ingresos'] : type === 'fixed' ? ['Hogar', 'Electricidad', 'Gas', 'Agua', 'Internet', 'Seguros', 'Suscripciones', 'Préstamos', 'Otros'] : categories).map(c => <option key={c}>{c}</option>)}</select></label>
-    <label>Fecha<input type="date" value={date} onChange={e => setDate(e.target.value)} required /></label>
-    {type === 'fixed' && <label>Frecuencia<select value={frequency} onChange={e => setFrequency(e.target.value as Frequency)}><option value="monthly">Mensual</option><option value="quarterly">Trimestral</option><option value="yearly">Anual</option></select></label>}
-    <button className="primary full" type="submit">Guardar</button>
-  </form></div>
+  async function toggleTheme() {
+    await db.config.put({ ...config, theme: dark ? 'light' : 'dark' })
+  }
+
+  function handleQuickAction(
+    action: 'expense' | 'income' | 'fixed' | 'consumption' | 'budget' | 'insights'
+  ) {
+    if (action === 'expense') {
+      setEditingTx(null)
+      setTxModalMode('expense')
+    } else if (action === 'income') {
+      setEditingTx(null)
+      setTxModalMode('income')
+    } else if (action === 'fixed') {
+      setEditingFixed(null)
+      setFixedModalOpen(true)
+    } else if (action === 'consumption') {
+      setHouseSection('utilities')
+      setTab('house')
+    } else if (action === 'budget') {
+      setTab('budget')
+    } else if (action === 'insights') {
+      document.getElementById('casa-insights')?.scrollIntoView({ behavior: 'smooth' })
+    }
+  }
+
+  const defaultDate =
+    yearMonth === toYearMonth(new Date())
+      ? new Date().toISOString().slice(0, 10)
+      : `${yearMonth}-01`
+
+  const pageTitle =
+    tab === 'home'
+      ? tr(lang, 'navHome')
+      : tab === 'finance'
+        ? tr(lang, 'navMoney')
+        : tab === 'budget'
+          ? tr(lang, 'navBudget')
+          : tab === 'house'
+            ? tr(lang, 'navHouse')
+            : tr(lang, 'navSettings')
+
+  return (
+    <div className={dark ? 'app dark' : 'app'}>
+      <header className="app-header">
+        <div>
+          <span className="eyebrow">CASA</span>
+          <h1>{pageTitle}</h1>
+        </div>
+        <div className="header-actions">
+          {offline && (
+            <span className="offline-pill" title="Modo sin conexión activo">
+              <WifiOff size={14} /> Offline
+            </span>
+          )}
+          <button
+            className="icon-button"
+            aria-label="Cambiar tema"
+            onClick={() => void toggleTheme()}
+          >
+            {dark ? <Sun size={19} /> : <Moon size={19} />}
+          </button>
+        </div>
+      </header>
+
+      <main className="app-main">
+        {config.isDemoMode && (
+          <div className="demo-banner">
+            <span>{tr(lang, 'demoBanner')}</span>
+            <button
+              className="btn-inline"
+              onClick={async () => {
+                await clearAllData(db)
+                showToast(lang === 'it' ? 'Dati demo eliminati' : 'Datos demo borrados')
+              }}
+            >
+              {tr(lang, 'clearDemo')}
+            </button>
+          </div>
+        )}
+
+        {tab === 'home' && (
+          <DashboardTab
+            lang={lang}
+            yearMonth={yearMonth}
+            onChangeMonth={d => setYearMonth(prev => shiftYearMonth(prev, d))}
+            summary={summary}
+            limits={limits}
+            categoryBudgets={categoryBudgets}
+            insights={insights}
+            cashFlow={cashFlow}
+            onQuickAction={handleQuickAction}
+          />
+        )}
+
+        {tab === 'finance' && (
+          <FinanceTab
+            lang={lang}
+            yearMonth={yearMonth}
+            transactions={transactions}
+            fixedObligations={summary.fixedObligations}
+            onAddExpense={() => {
+              setEditingTx(null)
+              setTxModalMode('expense')
+            }}
+            onAddIncome={() => {
+              setEditingTx(null)
+              setTxModalMode('income')
+            }}
+            onAddFixed={() => {
+              setEditingFixed(null)
+              setFixedModalOpen(true)
+            }}
+            onEditTransaction={tx => {
+              setEditingTx(tx)
+              setTxModalMode(tx.type)
+            }}
+            onEditFixed={fe => {
+              setEditingFixed(fe)
+              setFixedModalOpen(true)
+            }}
+            onToast={showToast}
+          />
+        )}
+
+        {tab === 'budget' && (
+          <BudgetTab
+            lang={lang}
+            summary={summary}
+            config={config}
+            categoryBudgets={categoryBudgets}
+            onToast={showToast}
+          />
+        )}
+
+        {tab === 'house' && (
+          <HouseTab
+            key={houseSection}
+            lang={lang}
+            initialSection={houseSection}
+            utilities={utilities}
+            pelletPurchases={pelletPurchases}
+            pelletUsages={pelletUsages}
+            inventory={inventory}
+            maintenanceItems={maintenanceItems}
+            maintenanceLogs={maintenanceLogs}
+            documents={documents}
+            onToast={showToast}
+          />
+        )}
+
+        {tab === 'settings' && <SettingsTab config={config} onToast={showToast} />}
+      </main>
+
+      <nav className="bottom-nav" aria-label="Navegación principal">
+        <button className={tab === 'home' ? 'active' : ''} onClick={() => setTab('home')}>
+          <Home size={20} />
+          <span>{tr(lang, 'navHome')}</span>
+        </button>
+        <button className={tab === 'finance' ? 'active' : ''} onClick={() => setTab('finance')}>
+          <ReceiptText size={20} />
+          <span>{tr(lang, 'navMoney')}</span>
+        </button>
+        <button className={tab === 'budget' ? 'active' : ''} onClick={() => setTab('budget')}>
+          <TrendingUp size={20} />
+          <span>{tr(lang, 'navBudget')}</span>
+        </button>
+        <button className={tab === 'house' ? 'active' : ''} onClick={() => setTab('house')}>
+          <Building2 size={20} />
+          <span>{tr(lang, 'navHouse')}</span>
+        </button>
+        <button className={tab === 'settings' ? 'active' : ''} onClick={() => setTab('settings')}>
+          <Settings size={20} />
+          <span>{tr(lang, 'navSettings')}</span>
+        </button>
+      </nav>
+
+      {txModalMode && (
+        <TransactionModal
+          mode={txModalMode}
+          lang={lang}
+          editing={editingTx}
+          existingTransactions={transactions}
+          defaultDate={defaultDate}
+          onClose={() => {
+            setTxModalMode(null)
+            setEditingTx(null)
+          }}
+          onSaved={showToast}
+        />
+      )}
+
+      {fixedModalOpen && (
+        <FixedExpenseModal
+          lang={lang}
+          editing={editingFixed}
+          defaultDate={defaultDate}
+          onClose={() => {
+            setFixedModalOpen(false)
+            setEditingFixed(null)
+          }}
+          onSaved={showToast}
+        />
+      )}
+
+      {toast && (
+        <div className="toast" role="status" aria-live="polite">
+          {toast}
+        </div>
+      )}
+    </div>
+  )
 }

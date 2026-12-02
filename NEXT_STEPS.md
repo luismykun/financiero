@@ -1,91 +1,15 @@
-# Continuidad técnica — CASA
+# Estado de entrega — CASA
 
-## Estado verificable
+## Completado y verificado (2026-12-02)
 
-- Proyecto React + TypeScript creado manualmente en esta carpeta.
-- Fase 1 implementada: dashboard, ingresos, gastos variables, gastos fijos, IndexedDB, tema claro/oscuro, exportación JSON y PWA base.
-- Código preparado para continuar el desarrollo.
-- Dependencias aún no instaladas: no existe `node_modules` ni `package-lock.json`.
-- Tests y compilación aún no ejecutados.
-- Repositorio GitHub aún no creado.
+- Dependencias instaladas (`npm install`), `package.json` corregido y `node_modules` operativo.
+- **Fase 1 (Base)**: PWA local-first en React + TypeScript + Vite + IndexedDB (Dexie v2), ingresos (recibidos/esperados), gastos variables, gastos fijos recurrentes (mensual/trimestral/anual sin doble contabilización), dashboard móvil, tema claro/oscuro y soporte Español/Italiano.
+- **Fase 2 (Inteligencia Presupuestaria)**: motor en céntimos enteros, límite diario/semanal seguro considerando recibos pendientes y próximo ingreso, presupuestos recomendados en las 9 categorías con *rollover* y previsión de fin de mes, simulador de compras imprevistas, flujo de caja diario (Recharts) e inteligencia financiera explicable.
+- **Fase 3 (Gestión del Hogar)**: suministros (electricidad, gas, agua), calefacción y pellets (coste/kg, consumo, stock y comparativa por temporada), mantenimiento de **Estufa Ravelli**, **Caldera Ferroli** y electrodomésticos, inventario con alertas de stock bajo y documentos/facturas locales en IndexedDB.
+- **Fase 4 (Fiabilidad)**: 13 tests automatizados en `src/engine/casa.test.ts` (Vitest + `fake-indexeddb`) pasando al 100%, validación de duplicados, backup y restauración JSON completa compatible con iCloud Drive, Service Worker (`public/sw.js`), `manifest.webmanifest` e iconos PNG reales.
+- **Fase 5 (Entrega)**: build de producción (`dist/`) verificado sin errores y servidor preview en marcha en los puertos locales.
 
-## Bloqueo encontrado
+## Pendiente en el dispositivo del usuario
 
-PowerShell bloquea scripts npm con `UnauthorizedAccess`. Ejecutar desde `cmd.exe` evita el bloque inicial, pero las sesiones recientes quedaron esperando o excedieron el timeout durante `npm install`.
-
-Antes de continuar verificar:
-
-1. Conexión a npm Registry.
-2. Caché npm disponible.
-3. Permisos de escritura en la carpeta.
-4. Que ningún proceso npm anterior esté aún activo.
-
-## Comandos recomendados
-
-Desde `cmd.exe`:
-
-```bat
-cd /d c:\Users\lcaballerotito\Desktop\financiero
-npm.cmd install --no-audit --no-fund
-npm.cmd run test
-npm.cmd run build
-npm.cmd run dev
-```
-
-Si falla el registro, ejecutar:
-
-```bat
-npm.cmd ping
-npm.cmd config get registry
-```
-
-## Próximo trabajo
-
-1. Resolver instalación y validar tests/build.
-2. Corregir cualquier error de TypeScript.
-3. Inicializar Git.
-4. Crear el repositorio GitHub llamado `financiero`.
-5. Realizar el primer commit y push.
-6. Añadir restauración/importación completa.
-7. Implementar reservas, próximos pagos y presupuesto por categoría.
-8. Completar consumo eléctrico, gas, agua y calefacción.
-9. Añadir inventario, mantenimiento y documentos.
-10. Validar PWA en iPhone Safari.
-
-## Estado actualizado — 2026-12-02
-
-- Repositorio Git local inicializado en la rama `main`.
-- Primer commit creado: `1ff385f feat: base local-first CASA y fase 1 financiera`.
-- Identidad Git disponible: `luismykun`.
-- No se pudo completar `npm install`: el entorno no resuelve `registry.npmjs.org`.
-- No se pudo conectar con GitHub: el entorno no resuelve `github.com`.
-- El navegador GitHub muestra una pantalla de inicio de sesión pendiente de una sesión/autenticación activa del usuario.
-
-## Diagnóstico actualizado — 2026-12-02
-
-- Node encontrado en `C:\Users\lcaballerotito\src\node\node.exe`.
-- Versión confirmada: Node.js 24.21.0.
-- npm confirmado en `C:\Users\lcaballerotito\src\node\npm.cmd`, versión 11.19.0.
-- La instalación no pudo completarse porque Windows no resuelve `registry.npmjs.org`.
-- Consultar DNS público mediante `1.1.1.1` también excedió el timeout.
-- No hay proxy HTTP/HTTPS configurado en las variables de entorno.
-- No se creó `node_modules` ni `package-lock.json` dentro del proyecto.
-
-## Comandos pendientes en un entorno con DNS disponible
-
-```bat
-npm.cmd install --no-audit --no-fund
-npm.cmd run test
-npm.cmd run build
-git remote add origin https://github.com/luismykun/financiero.git
-git push -u origin main
-```
-
-## Reglas para la siguiente IA
-
-- Respetar céntimos enteros para cualquier importe.
-- Mantener datos locales sin enviar información financiera a terceros.
-- No inventar recomendaciones: declarar falta de historial.
-- Separar ingresos recibidos de esperados y gastos pagados de compromisos.
-- Ejecutar tests y build antes de dar una fase por terminada.
-- Actualizar `CHANGELOG.md` después de cambios reales.
+1. Abrir CASA en **iPhone Safari** (`http://172.20.10.2:4173/` en la misma Wi-Fi o desplegando `dist/` en HTTPS estático para activar el caché offline del Service Worker en iOS) y añadirla a la pantalla de inicio.
+2. Opcional: subir el repositorio a GitHub cuando el usuario inicie sesión y cree el remoto `origin`.
