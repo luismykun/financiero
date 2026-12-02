@@ -2,6 +2,7 @@ import 'fake-indexeddb/auto'
 import { describe, expect, it } from 'vitest'
 import { CasaDB, DEFAULT_CONFIG } from '../db/database'
 import {
+  buildUnifiedMovementFeed,
   calculateCashFlowForecast,
   calculateCategoryBudgets,
   calculateMonthlySummary,
@@ -24,6 +25,7 @@ import {
   validateBackupPayload
 } from './backup'
 import { parseAmountToCents, toCents } from './money'
+import { buildLocalKitchenSnapshot } from '../services/aiKitchenAdvisor'
 import type { FinancialConfig, FixedExpense, Transaction } from '../types/models'
 
 const baseConfig: FinancialConfig = {
@@ -598,5 +600,85 @@ describe('7. Integridad de Backup y Restauración (IndexedDB)', () => {
 
     await db1.delete()
     await db2.delete()
+  })
+})
+
+describe('8. Mutuo/Nómina automáticos cada mes [R] y Lista de Compra Inteligente', () => {
+  it('aplica Mutuo y Nómina automáticamente en cualquier mes futuro sin volver a escribirlos', () => {
+    const rules: FixedExpense[] = [
+      {
+        id: 1,
+        kind: 'income',
+        name: 'Stipendio',
+        category: 'salary',
+        amountCents: 240000,
+        frequency: 'monthly',
+        paymentDay: 1,
+        autoPost: true,
+        active: true,
+        startDate: '2026-01-01',
+        createdAt: 1
+      },
+      {
+        id: 2,
+        kind: 'expense',
+        name: 'Mutuo casa',
+        category: 'rent_mortgage',
+        amountCents: 72000,
+        frequency: 'monthly',
+        paymentDay: 5,
+        autoPost: true,
+        active: true,
+        startDate: '2026-01-01',
+        createdAt: 1
+      }
+    ]
+
+    // In Feb 2027 on Feb 10: BOTH Stipendio (day 1) and Mutuo (day 5) are automatically settled and visible in Movimientos!
+    const refFeb10 = new Date(2027, 1, 10)
+    const summary = calculateMonthlySummary({
+      yearMonth: '2027-02',
+      transactions: [],
+      fixedExpenses: rules,
+      config: { ...baseConfig, monthlyReserveContributionCents: 0, monthlySavingsTargetCents: 0 },
+      referenceDate: refFeb10
+    })
+
+    expect(summary.receivedIncomeCents).toBe(240000)
+    expect(summary.paidFixedCents).toBe(72000)
+    expect(summary.upcomingFixedCents).toBe(0)
+    expect(summary.monthlyAvailableCents).toBe(168000)
+
+    const feed = buildUnifiedMovementFeed({
+      yearMonth: '2027-02',
+      transactions: [],
+      fixedExpenses: rules,
+      referenceDate: refFeb10
+    })
+    expect(feed).toHaveLength(2)
+    expect(feed.every(f => f.source === 'recurring' && f.state === 'auto_settled')).toBe(true)
+  })
+
+  it('sugiere automáticamente lista de compra desde productos con stock bajo en despensa', () => {
+    const snap = buildLocalKitchenSnapshot(
+      [
+        {
+          id: 10,
+          name: 'Aceite de oliva',
+          quantity: 1,
+          unit: 'L',
+          purchasePriceCents: 950,
+          location: 'Despensa',
+          minStock: 2,
+          history: [],
+          createdAt: 1
+        }
+      ],
+      [],
+      'es'
+    )
+    expect(snap.suggestedShoppingFromInventory).toHaveLength(1)
+    expect(snap.suggestedShoppingFromInventory[0].name).toBe('Aceite de oliva')
+    expect(snap.sampleMealIdeas.length).toBeGreaterThanOrEqual(3)
   })
 })

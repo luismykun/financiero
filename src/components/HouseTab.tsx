@@ -9,6 +9,7 @@ import {
   Package,
   Plus,
   Search,
+  ShoppingBag,
   Trash2,
   Upload,
   Wrench,
@@ -47,15 +48,26 @@ import type {
   MaintenanceOperationType,
   PelletPurchase,
   PelletUsage,
+  ShoppingItem,
   UtilityRecord,
   UtilityType
 } from '../types/models'
+import { ShoppingKitchenSection } from './ShoppingKitchenSection'
 
-export type HouseSection = 'utilities' | 'pellets' | 'inventory' | 'maintenance' | 'documents'
+export type HouseSection =
+  | 'shopping'
+  | 'utilities'
+  | 'pellets'
+  | 'inventory'
+  | 'maintenance'
+  | 'documents'
 
 interface HouseTabProps {
   lang: Language
   initialSection?: HouseSection
+  foodBudgetRemainingCents: number
+  foodBudgetTotalCents: number
+  shoppingList: ShoppingItem[]
   utilities: UtilityRecord[]
   pelletPurchases: PelletPurchase[]
   pelletUsages: PelletUsage[]
@@ -68,7 +80,10 @@ interface HouseTabProps {
 
 export function HouseTab({
   lang,
-  initialSection = 'utilities',
+  initialSection = 'shopping',
+  foodBudgetRemainingCents,
+  foodBudgetTotalCents,
+  shoppingList,
   utilities,
   pelletPurchases,
   pelletUsages,
@@ -101,12 +116,11 @@ export function HouseTab({
     e.preventDefault()
     const prevNum = uPrev ? Number(uPrev.replace(',', '.')) : undefined
     const currNum = uCurr ? Number(uCurr.replace(',', '.')) : undefined
-    const consumption =
-      uCons
-        ? Number(uCons.replace(',', '.'))
-        : prevNum != null && currNum != null && currNum >= prevNum
-          ? Math.round((currNum - prevNum) * 100) / 100
-          : 0
+    const consumption = uCons
+      ? Number(uCons.replace(',', '.'))
+      : prevNum != null && currNum != null && currNum >= prevNum
+        ? Math.round((currNum - prevNum) * 100) / 100
+        : 0
     const unitPriceCents = parseAmountToCents(uUnitPrice)
     const fixedChargeCents = parseAmountToCents(uFixed)
     const computedTotal = Math.round(consumption * unitPriceCents) + fixedChargeCents
@@ -217,7 +231,7 @@ export function HouseTab({
     })
     setInvName('')
     setInvPrice('')
-    onToast(isIt ? 'Prodotto aggiunto all’inventario' : 'Producto añadido al inventario')
+    onToast(isIt ? 'Prodotto aggiunto in dispensa' : 'Producto añadido a despensa')
   }
 
   async function adjustInventory(item: InventoryItem, delta: number) {
@@ -225,7 +239,10 @@ export function HouseTab({
     const next = Math.max(0, Math.round((item.quantity + delta) * 10) / 10)
     const nextHistory =
       delta > 0
-        ? [...item.history, { date: today, quantity: delta, unitPriceCents: item.purchasePriceCents }]
+        ? [
+            ...item.history,
+            { date: today, quantity: delta, unitPriceCents: item.purchasePriceCents }
+          ]
         : item.history
     await db.inventory.update(item.id, {
       quantity: next,
@@ -267,7 +284,7 @@ export function HouseTab({
     })
     setMName('')
     setMBrand('')
-    onToast(isIt ? 'Apparecchio registrato' : 'Equipo / electrodoméstico registrado')
+    onToast(isIt ? 'Apparecchio registrato' : 'Equipo registrado')
   }
 
   async function addMaintenanceLog(e: React.FormEvent) {
@@ -286,7 +303,7 @@ export function HouseTab({
     await db.maintenanceItems.update(itemId, { lastServiceDate: logDate })
     setLogDesc('')
     setLogCost('')
-    onToast(isIt ? 'Intervento registrato' : 'Operación de mantenimiento registrada')
+    onToast(isIt ? 'Intervento registrato' : 'Operación registrada')
   }
 
   // ---- J. Documents state ----
@@ -350,22 +367,55 @@ export function HouseTab({
   return (
     <div className="stack">
       <div className="pill-scroll">
-        <button className={section === 'utilities' ? 'chip active' : 'chip'} onClick={() => setSection('utilities')}>
+        <button
+          className={section === 'shopping' ? 'chip active' : 'chip'}
+          onClick={() => setSection('shopping')}
+        >
+          <ShoppingBag size={14} /> {isIt ? 'Lista Spesa & Menù' : 'Compra & Menú'}
+        </button>
+        <button
+          className={section === 'inventory' ? 'chip active' : 'chip'}
+          onClick={() => setSection('inventory')}
+        >
+          <Package size={14} /> {isIt ? 'Dispensa' : 'Despensa'}
+        </button>
+        <button
+          className={section === 'utilities' ? 'chip active' : 'chip'}
+          onClick={() => setSection('utilities')}
+        >
           <Zap size={14} /> {isIt ? 'Utenze' : 'Suministros'}
         </button>
-        <button className={section === 'pellets' ? 'chip active' : 'chip'} onClick={() => setSection('pellets')}>
-          <Flame size={14} /> {isIt ? 'Pellet & Risc.' : 'Calefacción & Pellets'}
+        <button
+          className={section === 'pellets' ? 'chip active' : 'chip'}
+          onClick={() => setSection('pellets')}
+        >
+          <Flame size={14} /> {isIt ? 'Pellet & Ravelli' : 'Pellets & Calef.'}
         </button>
-        <button className={section === 'inventory' ? 'chip active' : 'chip'} onClick={() => setSection('inventory')}>
-          <Package size={14} /> {isIt ? 'Inventario' : 'Inventario'}
-        </button>
-        <button className={section === 'maintenance' ? 'chip active' : 'chip'} onClick={() => setSection('maintenance')}>
+        <button
+          className={section === 'maintenance' ? 'chip active' : 'chip'}
+          onClick={() => setSection('maintenance')}
+        >
           <Wrench size={14} /> {isIt ? 'Manutenzione' : 'Mantenimiento'}
         </button>
-        <button className={section === 'documents' ? 'chip active' : 'chip'} onClick={() => setSection('documents')}>
-          <FileText size={14} /> {isIt ? 'Documenti' : 'Documentos'}
+        <button
+          className={section === 'documents' ? 'chip active' : 'chip'}
+          onClick={() => setSection('documents')}
+        >
+          <FileText size={14} /> {isIt ? 'Documenti' : 'Facturas'}
         </button>
       </div>
+
+      {/* ================= SHOPPING & MEALS (AI-READY) ================= */}
+      {section === 'shopping' && (
+        <ShoppingKitchenSection
+          lang={lang}
+          foodBudgetRemainingCents={foodBudgetRemainingCents}
+          foodBudgetTotalCents={foodBudgetTotalCents}
+          inventory={inventory}
+          shoppingList={shoppingList}
+          onToast={onToast}
+        />
+      )}
 
       {/* ================= F. ELECTRICITY, GAS AND WATER ================= */}
       {section === 'utilities' && (
@@ -404,17 +454,21 @@ export function HouseTab({
             <section className="card">
               <div className="card-head">
                 <h2>
-                  {getUtilityLabel(uType, lang)} — {isIt ? 'Andamento bollette (€)' : 'Evolución facturas (€)'}
+                  {getUtilityLabel(uType, lang)} —{' '}
+                  {isIt ? 'Andamento bollette (€)' : 'Evolución facturas (€)'}
                 </h2>
               </div>
               <div className="chart-wrap">
                 <ResponsiveContainer width="100%" height={180}>
-                  <BarChart data={utilityChartData} margin={{ top: 8, right: 8, left: -14, bottom: 0 }}>
+                  <BarChart
+                    data={utilityChartData}
+                    margin={{ top: 8, right: 8, left: -14, bottom: 0 }}
+                  >
                     <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
                     <XAxis dataKey="period" tick={{ fontSize: 11, fill: 'var(--muted)' }} />
                     <YAxis tick={{ fontSize: 11, fill: 'var(--muted)' }} />
                     <Tooltip formatter={(v: unknown) => `€${Number(v).toFixed(2)}`} />
-                    <Bar dataKey="total" fill="#0f766e" radius={[6, 6, 0, 0]} />
+                    <Bar dataKey="total" fill="#10b981" radius={[6, 6, 0, 0]} />
                   </BarChart>
                 </ResponsiveContainer>
               </div>
@@ -435,49 +489,93 @@ export function HouseTab({
                 </label>
                 <label>
                   {isIt ? 'Fornitore' : 'Compañía'}
-                  <input value={uProvider} onChange={e => setUProvider(e.target.value)} placeholder="Ej. Iberdrola / Enel" />
+                  <input
+                    value={uProvider}
+                    onChange={e => setUProvider(e.target.value)}
+                    placeholder="Enel / Iberdrola"
+                  />
                 </label>
               </div>
               <div className="two-col">
                 <label>
                   {isIt ? 'Inizio periodo' : 'Inicio periodo'}
-                  <input type="date" value={uStart} onChange={e => setUStart(e.target.value)} required />
+                  <input
+                    type="date"
+                    value={uStart}
+                    onChange={e => setUStart(e.target.value)}
+                    required
+                  />
                 </label>
                 <label>
                   {isIt ? 'Fine periodo' : 'Fin periodo'}
-                  <input type="date" value={uEnd} onChange={e => setUEnd(e.target.value)} required />
+                  <input
+                    type="date"
+                    value={uEnd}
+                    onChange={e => setUEnd(e.target.value)}
+                    required
+                  />
                 </label>
               </div>
               <div className="three-col">
                 <label>
                   {isIt ? 'Contatore prec.' : 'Lectura ant.'}
-                  <input value={uPrev} onChange={e => setUPrev(e.target.value)} inputMode="decimal" placeholder="0" />
+                  <input
+                    value={uPrev}
+                    onChange={e => setUPrev(e.target.value)}
+                    inputMode="decimal"
+                    placeholder="0"
+                  />
                 </label>
                 <label>
                   {isIt ? 'Contatore att.' : 'Lectura act.'}
-                  <input value={uCurr} onChange={e => setUCurr(e.target.value)} inputMode="decimal" placeholder="0" />
+                  <input
+                    value={uCurr}
+                    onChange={e => setUCurr(e.target.value)}
+                    inputMode="decimal"
+                    placeholder="0"
+                  />
                 </label>
                 <label>
                   {isIt ? 'Consumo' : 'Consumo'} ({uType === 'electricity' ? 'kWh' : 'm³'})
-                  <input value={uCons} onChange={e => setUCons(e.target.value)} inputMode="decimal" placeholder="auto" />
+                  <input
+                    value={uCons}
+                    onChange={e => setUCons(e.target.value)}
+                    inputMode="decimal"
+                    placeholder="auto"
+                  />
                 </label>
               </div>
               <div className="three-col">
                 <label>
                   {isIt ? 'Prezzo/unità (€)' : 'Precio/ud (€)'}
-                  <input value={uUnitPrice} onChange={e => setUUnitPrice(e.target.value)} inputMode="decimal" placeholder="0,18" />
+                  <input
+                    value={uUnitPrice}
+                    onChange={e => setUUnitPrice(e.target.value)}
+                    inputMode="decimal"
+                    placeholder="0,18"
+                  />
                 </label>
                 <label>
                   {isIt ? 'Quota fissa (€)' : 'Término fijo (€)'}
-                  <input value={uFixed} onChange={e => setUFixed(e.target.value)} inputMode="decimal" placeholder="18,00" />
+                  <input
+                    value={uFixed}
+                    onChange={e => setUFixed(e.target.value)}
+                    inputMode="decimal"
+                    placeholder="18,00"
+                  />
                 </label>
                 <label>
-                  {isIt ? 'Totale bolletta (€)' : 'Total factura (€)'}
-                  <input value={uTotal} onChange={e => setUTotal(e.target.value)} inputMode="decimal" placeholder="auto" />
+                  {isIt ? 'Totale (€)' : 'Total (€)'}
+                  <input
+                    value={uTotal}
+                    onChange={e => setUTotal(e.target.value)}
+                    inputMode="decimal"
+                    placeholder="auto"
+                  />
                 </label>
               </div>
               <button className="primary full" type="submit">
-                <Plus size={16} /> {isIt ? 'Salva bolletta' : 'Guardar factura / lectura'}
+                <Plus size={16} /> {isIt ? 'Salva bolletta' : 'Guardar factura'}
               </button>
             </form>
           </section>
@@ -488,8 +586,12 @@ export function HouseTab({
               .sort((a, b) => b.periodEnd.localeCompare(a.periodEnd))
               .map(u => (
                 <article className="tx-card" key={u.id}>
-                  <span className="tx-icon fixed">
-                    {u.utilityType === 'electricity' ? <Zap size={17} /> : u.utilityType === 'gas' ? <Flame size={17} /> : <Droplets size={17} />}
+                  <span className="emoji-avatar">
+                    {u.utilityType === 'electricity'
+                      ? '💡'
+                      : u.utilityType === 'gas'
+                        ? '🔥'
+                        : '💧'}
                   </span>
                   <div className="tx-main">
                     <b>
@@ -518,49 +620,56 @@ export function HouseTab({
       {/* ================= G. HEATING AND PELLETS ================= */}
       {section === 'pellets' && (
         <>
-          <div className="metrics-grid">
-            <article className="metric-card">
-              <span className="metric-title">{isIt ? 'Stock pellet stimato' : 'Stock estimado pellets'}</span>
+          <div className="bento-grid">
+            <article className="bento-tile">
+              <span className="metric-title">{isIt ? 'Stock pellet' : 'Stock pellets'}</span>
               <strong>{pelletAnalysis.remainingStockKg} kg</strong>
               <small>
                 {pelletAnalysis.estimatedDaysOfStock != null
-                  ? `~${pelletAnalysis.estimatedDaysOfStock} ${isIt ? 'giorni di autonomia' : 'días de autonomía'}`
+                  ? `~${pelletAnalysis.estimatedDaysOfStock} ${isIt ? 'giorni rimasti' : 'días de autonomía'}`
                   : isIt
-                    ? 'Registra consumi per stimare i giorni'
-                    : 'Registra consumos para estimar días'}
+                    ? 'Registra consumi'
+                    : 'Registra consumos'}
               </small>
             </article>
-            <article className="metric-card">
+            <article className="bento-tile">
               <span className="metric-title">{isIt ? 'Costo medio / kg' : 'Coste medio / kg'}</span>
               <strong>{formatMoney(pelletAnalysis.costPerKgCents, lang)}/kg</strong>
               <small>
-                {pelletAnalysis.totalPurchasedBags} {isIt ? 'sacchi' : 'sacos'} ({pelletAnalysis.totalPurchasedKg} kg)
+                {pelletAnalysis.totalPurchasedBags} {isIt ? 'sacchi' : 'sacos'}
               </small>
             </article>
-            <article className="metric-card">
+            <article className="bento-tile">
               <span className="metric-title">{isIt ? 'Consumo medio' : 'Consumo medio'}</span>
               <strong>{pelletAnalysis.avgDailyKg} kg/día</strong>
-              <small>~{pelletAnalysis.avgMonthlyKg} kg / mes</small>
+              <small>~{pelletAnalysis.avgMonthlyKg} kg/mes</small>
             </article>
-            <article className="metric-card">
-              <span className="metric-title">{isIt ? 'Manut. Ravelli / Ferroli' : 'Mant. Ravelli / Ferroli'}</span>
+            <article className="bento-tile">
+              <span className="metric-title">Ravelli / Ferroli</span>
               <strong>{formatMoney(maintAnalysis.heatingMaintenanceCostCents, lang)}</strong>
               <small>
-                {isIt ? 'Totale pellet:' : 'Total pellets:'} {formatMoney(pelletAnalysis.totalSpentCents, lang)}
+                Pellet: {formatMoney(pelletAnalysis.totalSpentCents, lang)}
               </small>
             </article>
           </div>
 
           {pelletAnalysis.bySeason.length > 0 && (
             <section className="card">
-              <h2>{isIt ? 'Confronto per stagione di riscaldamento' : 'Comparativa por temporada de calefacción'}</h2>
+              <h2>
+                {isIt
+                  ? 'Confronto stagioni riscaldamento'
+                  : 'Comparativa por temporada de calefacción'}
+              </h2>
               <div className="list-stack" style={{ marginTop: 10 }}>
                 {pelletAnalysis.bySeason.map(s => (
                   <div className="season-row" key={s.season}>
                     <div>
-                      <b>{isIt ? 'Stagione' : 'Temporada'} {s.season}</b>
+                      <b>
+                        {isIt ? 'Stagione' : 'Temporada'} {s.season}
+                      </b>
                       <small>
-                        {s.purchasedBags} {isIt ? 'sacchi' : 'sacos'} · {s.purchasedKg} kg ({s.usedKg} kg {isIt ? 'usati' : 'usados'})
+                        {s.purchasedBags} {isIt ? 'sacchi' : 'sacos'} · {s.purchasedKg} kg (
+                        {s.usedKg} kg {isIt ? 'usati' : 'usados'})
                       </small>
                     </div>
                     <div className="season-right">
@@ -574,57 +683,96 @@ export function HouseTab({
           )}
 
           <section className="card">
-            <h2>{isIt ? 'Registra acquisto pellet' : 'Registrar compra de pellets'}</h2>
+            <h2>{isIt ? 'Acquisto pellet' : 'Registrar compra de pellets'}</h2>
             <form className="stack-sm" onSubmit={addPelletPurchase}>
               <div className="three-col">
                 <label>
                   {isIt ? 'Sacchi' : 'Sacos'}
-                  <input type="number" min={1} value={pBags} onChange={e => setPBags(e.target.value)} required />
+                  <input
+                    type="number"
+                    min={1}
+                    value={pBags}
+                    onChange={e => setPBags(e.target.value)}
+                    required
+                  />
                 </label>
                 <label>
-                  {isIt ? 'Peso sacco (kg)' : 'Peso saco (kg)'}
-                  <input value={pWeight} onChange={e => setPWeight(e.target.value)} inputMode="decimal" required />
+                  {isIt ? 'Peso (kg)' : 'Peso (kg)'}
+                  <input
+                    value={pWeight}
+                    onChange={e => setPWeight(e.target.value)}
+                    inputMode="decimal"
+                    required
+                  />
                 </label>
                 <label>
-                  {isIt ? 'Prezzo/sacco (€)' : 'Precio/saco (€)'}
-                  <input value={pPriceBag} onChange={e => setPPriceBag(e.target.value)} inputMode="decimal" required />
+                  {isIt ? 'Prezzo/sacco €' : 'Precio/saco €'}
+                  <input
+                    value={pPriceBag}
+                    onChange={e => setPPriceBag(e.target.value)}
+                    inputMode="decimal"
+                    required
+                  />
                 </label>
               </div>
               <div className="three-col">
                 <label>
                   {isIt ? 'Data' : 'Fecha'}
-                  <input type="date" value={pDate} onChange={e => setPDate(e.target.value)} required />
+                  <input
+                    type="date"
+                    value={pDate}
+                    onChange={e => setPDate(e.target.value)}
+                    required
+                  />
                 </label>
                 <label>
                   {isIt ? 'Stagione' : 'Temporada'}
-                  <input value={pSeason} onChange={e => setPSeason(e.target.value)} placeholder="2026-2027" />
+                  <input value={pSeason} onChange={e => setPSeason(e.target.value)} />
                 </label>
                 <label>
                   {isIt ? 'Marca' : 'Marca'}
-                  <input value={pBrand} onChange={e => setPBrand(e.target.value)} placeholder="ENplus A1" />
+                  <input
+                    value={pBrand}
+                    onChange={e => setPBrand(e.target.value)}
+                    placeholder="ENplus A1"
+                  />
                 </label>
               </div>
               <button className="primary full" type="submit">
-                <Plus size={16} /> {isIt ? 'Aggiungi acquisto' : 'Guardar compra de pellets'}
+                <Plus size={16} /> {isIt ? 'Salva acquisto' : 'Guardar compra'}
               </button>
             </form>
           </section>
 
           <section className="card">
-            <h2>{isIt ? 'Registra consumo giornaliero / periodo' : 'Registrar consumo de pellets'}</h2>
+            <h2>{isIt ? 'Consumo pellet' : 'Registrar consumo de pellets'}</h2>
             <form className="stack-sm" onSubmit={addPelletUsage}>
               <div className="three-col">
                 <label>
                   {isIt ? 'Data' : 'Fecha'}
-                  <input type="date" value={usageDate} onChange={e => setUsageDate(e.target.value)} required />
+                  <input
+                    type="date"
+                    value={usageDate}
+                    onChange={e => setUsageDate(e.target.value)}
+                    required
+                  />
                 </label>
                 <label>
                   {isIt ? 'Sacchi usati' : 'Sacos usados'}
-                  <input value={usageBags} onChange={e => setUsageBags(e.target.value)} inputMode="decimal" required />
+                  <input
+                    value={usageBags}
+                    onChange={e => setUsageBags(e.target.value)}
+                    inputMode="decimal"
+                    required
+                  />
                 </label>
                 <label>
                   {isIt ? 'Note' : 'Notas'}
-                  <input value={usageNotes} onChange={e => setUsageNotes(e.target.value)} placeholder="Estufa Ravelli..." />
+                  <input
+                    value={usageNotes}
+                    onChange={e => setUsageNotes(e.target.value)}
+                    placeholder="Ravelli..."
+                  />
                 </label>
               </div>
               <button className="secondary full" type="submit">
@@ -635,12 +783,12 @@ export function HouseTab({
         </>
       )}
 
-      {/* ================= H. INVENTORY ================= */}
+      {/* ================= H. INVENTORY / PANTRY ================= */}
       {section === 'inventory' && (
         <>
           <div className="summary-strip">
             <div>
-              <span>{isIt ? 'Articoli' : 'Productos'}</span>
+              <span>{isIt ? 'Prodotti' : 'Productos'}</span>
               <strong>{invAnalysis.totalItems}</strong>
             </div>
             <div>
@@ -650,22 +798,31 @@ export function HouseTab({
               </strong>
             </div>
             <div>
-              <span>{isIt ? 'Costo riassort.' : 'Coste reposición'}</span>
+              <span>{isIt ? 'Riassortimento' : 'Reposición'}</span>
               <strong>{formatMoney(invAnalysis.estimatedReplenishmentCents, lang)}</strong>
             </div>
           </div>
 
           <section className="card">
-            <h2>{isIt ? 'Aggiungi prodotto casa' : 'Añadir producto al inventario'}</h2>
+            <h2>{isIt ? 'Aggiungi in dispensa' : 'Añadir a despensa / inventario'}</h2>
             <form className="stack-sm" onSubmit={addInventoryItem}>
               <div className="two-col">
                 <label>
                   {isIt ? 'Prodotto' : 'Producto'}
-                  <input value={invName} onChange={e => setInvName(e.target.value)} placeholder="Ej. Detergente, Aceite" required />
+                  <input
+                    value={invName}
+                    onChange={e => setInvName(e.target.value)}
+                    placeholder="Ej. Aceite, Pasta, Detergente"
+                    required
+                  />
                 </label>
                 <label>
                   {isIt ? 'Posizione' : 'Ubicación'}
-                  <input value={invLoc} onChange={e => setInvLoc(e.target.value)} placeholder="Despensa / Lavadero" />
+                  <input
+                    value={invLoc}
+                    onChange={e => setInvLoc(e.target.value)}
+                    placeholder="Despensa / Lavadero"
+                  />
                 </label>
               </div>
               <div className="four-col">
@@ -675,7 +832,7 @@ export function HouseTab({
                 </label>
                 <label>
                   {isIt ? 'Unità' : 'Unidad'}
-                  <input value={invUnit} onChange={e => setInvUnit(e.target.value)} placeholder="uds / L / kg" />
+                  <input value={invUnit} onChange={e => setInvUnit(e.target.value)} />
                 </label>
                 <label>
                   {isIt ? 'Minimo' : 'Mínimo'}
@@ -683,7 +840,12 @@ export function HouseTab({
                 </label>
                 <label>
                   {isIt ? 'Prezzo (€)' : 'Precio (€)'}
-                  <input value={invPrice} onChange={e => setInvPrice(e.target.value)} inputMode="decimal" placeholder="0,00" />
+                  <input
+                    value={invPrice}
+                    onChange={e => setInvPrice(e.target.value)}
+                    inputMode="decimal"
+                    placeholder="0,00"
+                  />
                 </label>
               </div>
               <button className="primary full" type="submit">
@@ -699,25 +861,34 @@ export function HouseTab({
                 <article className={`tx-card ${isLow ? 'border-warn' : ''}`} key={item.id}>
                   <div className="tx-main">
                     <b>
-                      {item.name}{' '}
+                      {item.name}
                       {isLow && (
                         <span className="status-tag warn">
-                          <AlertTriangle size={11} /> {isIt ? 'Scorta bassa' : 'Stock bajo'}
+                          <AlertTriangle size={11} /> {isIt ? 'Basso' : 'Stock bajo'}
                         </span>
                       )}
                     </b>
                     <small>
-                      {item.location} · {formatMoney(item.purchasePriceCents, lang)}/{item.unit} · Min: {item.minStock}
+                      {item.location} · {formatMoney(item.purchasePriceCents, lang)}/{item.unit} ·
+                      Min: {item.minStock}
                     </small>
                   </div>
                   <div className="qty-controls">
-                    <button className="mini-btn" onClick={() => void adjustInventory(item, -1)} aria-label="Restar">
+                    <button
+                      className="mini-btn"
+                      onClick={() => void adjustInventory(item, -1)}
+                      aria-label="Restar"
+                    >
                       <Minus size={14} />
                     </button>
                     <strong>
                       {item.quantity} {item.unit}
                     </strong>
-                    <button className="mini-btn success" onClick={() => void adjustInventory(item, 1)} aria-label="Sumar">
+                    <button
+                      className="mini-btn success"
+                      onClick={() => void adjustInventory(item, 1)}
+                      aria-label="Sumar"
+                    >
                       <Plus size={14} />
                     </button>
                     <button
@@ -735,7 +906,7 @@ export function HouseTab({
         </>
       )}
 
-      {/* ================= I. HOME MAINTENANCE (Ravelli, Ferroli & Appliances) ================= */}
+      {/* ================= I. MAINTENANCE ================= */}
       {section === 'maintenance' && (
         <>
           <div className="summary-strip">
@@ -744,22 +915,25 @@ export function HouseTab({
               <strong>{formatMoney(maintAnalysis.totalCostCents, lang)}</strong>
             </div>
             <div>
-              <span>{isIt ? 'Prossime revisioni' : 'Revisiones próximas'}</span>
+              <span>{isIt ? 'Prossime rev.' : 'Revisiones próx.'}</span>
               <strong>{maintAnalysis.upcomingServices.length}</strong>
             </div>
             <div>
-              <span>{isIt ? 'Garanzie in scad.' : 'Garantías por vencer'}</span>
+              <span>{isIt ? 'Garanzie scad.' : 'Garantías'}</span>
               <strong>{maintAnalysis.expiringWarranties.length}</strong>
             </div>
           </div>
 
           <section className="card">
-            <h2>{isIt ? 'Aggiungi elettrodomestico / impianto' : 'Añadir equipo (Ravelli, Ferroli, electrodomésticos)'}</h2>
+            <h2>{isIt ? 'Aggiungi impianto / elettrodomestico' : 'Añadir equipo (Ravelli, Ferroli...)'}</h2>
             <form className="stack-sm" onSubmit={addMaintenanceItem}>
               <div className="two-col">
                 <label>
                   {isIt ? 'Tipo' : 'Tipo'}
-                  <select value={mDeviceType} onChange={e => setMDeviceType(e.target.value as DeviceType)}>
+                  <select
+                    value={mDeviceType}
+                    onChange={e => setMDeviceType(e.target.value as DeviceType)}
+                  >
                     <option value="ravelli_stove">{getDeviceLabel('ravelli_stove', lang)}</option>
                     <option value="ferroli_boiler">{getDeviceLabel('ferroli_boiler', lang)}</option>
                     <option value="appliance">{getDeviceLabel('appliance', lang)}</option>
@@ -768,13 +942,18 @@ export function HouseTab({
                 </label>
                 <label>
                   {isIt ? 'Nome' : 'Nombre'}
-                  <input value={mName} onChange={e => setMName(e.target.value)} placeholder="Ej. Estufa Ravelli RV100" required />
+                  <input
+                    value={mName}
+                    onChange={e => setMName(e.target.value)}
+                    placeholder="Estufa Ravelli RV100"
+                    required
+                  />
                 </label>
               </div>
               <div className="two-col">
                 <label>
-                  {isIt ? 'Marca / Modello' : 'Marca / Modelo'}
-                  <input value={mBrand} onChange={e => setMBrand(e.target.value)} placeholder="Ej. Ferroli Bluehelix" />
+                  {isIt ? 'Modello' : 'Modelo'}
+                  <input value={mBrand} onChange={e => setMBrand(e.target.value)} />
                 </label>
                 <label>
                   {isIt ? 'Data acquisto' : 'Fecha compra'}
@@ -783,12 +962,16 @@ export function HouseTab({
               </div>
               <div className="two-col">
                 <label>
-                  {isIt ? 'Garanzia fino al' : 'Garantía hasta'}
+                  {isIt ? 'Garanzia fino' : 'Garantía hasta'}
                   <input type="date" value={mWarranty} onChange={e => setMWarranty(e.target.value)} />
                 </label>
                 <label>
-                  {isIt ? 'Prossima manutenzione' : 'Próximo mantenimiento'}
-                  <input type="date" value={mNextService} onChange={e => setMNextService(e.target.value)} />
+                  {isIt ? 'Prossima rev.' : 'Próxima revisión'}
+                  <input
+                    type="date"
+                    value={mNextService}
+                    onChange={e => setMNextService(e.target.value)}
+                  />
                 </label>
               </div>
               <button className="primary full" type="submit">
@@ -799,7 +982,7 @@ export function HouseTab({
 
           {maintenanceItems.length > 0 && (
             <section className="card">
-              <h2>{isIt ? 'Registra riparazione o manutenzione' : 'Registrar operación o reparación'}</h2>
+              <h2>{isIt ? 'Registra intervento' : 'Registrar revisión o reparación'}</h2>
               <form className="stack-sm" onSubmit={addMaintenanceLog}>
                 <div className="two-col">
                   <label>
@@ -816,7 +999,7 @@ export function HouseTab({
                     </select>
                   </label>
                   <label>
-                    {isIt ? 'Tipo intervento' : 'Tipo operación'}
+                    {isIt ? 'Operazione' : 'Operación'}
                     <select
                       value={logOpType}
                       onChange={e => setLogOpType(e.target.value as MaintenanceOperationType)}
@@ -830,20 +1013,35 @@ export function HouseTab({
                 </div>
                 <label>
                   {isIt ? 'Descrizione' : 'Descripción'}
-                  <input value={logDesc} onChange={e => setLogDesc(e.target.value)} placeholder="Ej. Limpieza anual y revisión" required />
+                  <input
+                    value={logDesc}
+                    onChange={e => setLogDesc(e.target.value)}
+                    placeholder="Limpieza anual..."
+                    required
+                  />
                 </label>
                 <div className="two-col">
                   <label>
                     {isIt ? 'Data' : 'Fecha'}
-                    <input type="date" value={logDate} onChange={e => setLogDate(e.target.value)} required />
+                    <input
+                      type="date"
+                      value={logDate}
+                      onChange={e => setLogDate(e.target.value)}
+                      required
+                    />
                   </label>
                   <label>
                     {isIt ? 'Costo (€)' : 'Coste (€)'}
-                    <input value={logCost} onChange={e => setLogCost(e.target.value)} inputMode="decimal" placeholder="0,00" />
+                    <input
+                      value={logCost}
+                      onChange={e => setLogCost(e.target.value)}
+                      inputMode="decimal"
+                      placeholder="0,00"
+                    />
                   </label>
                 </div>
                 <button className="secondary full" type="submit">
-                  <Wrench size={15} /> {isIt ? 'Aggiungi intervento' : 'Registrar operación'}
+                  <Wrench size={15} /> {isIt ? 'Registra' : 'Guardar operación'}
                 </button>
               </form>
             </section>
@@ -871,15 +1069,27 @@ export function HouseTab({
                     </button>
                   </div>
                   <div className="meta-line">
-                    {item.warrantyUntil && <span>{isIt ? 'Garanzia:' : 'Garantía:'} {item.warrantyUntil}</span>}
-                    {item.nextServiceDate && <span>{isIt ? 'Prossima rev.:' : 'Próx. revisión:'} {item.nextServiceDate}</span>}
-                    <span>{isIt ? 'Speso:' : 'Acumulado:'} <b>{formatMoney(spent, lang)}</b></span>
+                    {item.warrantyUntil && (
+                      <span>
+                        {isIt ? 'Garanzia:' : 'Garantía:'} {item.warrantyUntil}
+                      </span>
+                    )}
+                    {item.nextServiceDate && (
+                      <span>
+                        {isIt ? 'Prossima:' : 'Próx.:'} {item.nextServiceDate}
+                      </span>
+                    )}
+                    <span>
+                      <b>{formatMoney(spent, lang)}</b>
+                    </span>
                   </div>
                   {logs.length > 0 && (
                     <div className="sub-logs">
                       {logs.map(l => (
                         <div key={l.id} className="sub-log-row">
-                          <span>{l.date} · {getOperationLabel(l.operationType, lang)}: {l.description}</span>
+                          <span>
+                            {l.date} · {l.description}
+                          </span>
                           <b>{formatMoney(l.costCents, lang)}</b>
                         </div>
                       ))}
@@ -892,44 +1102,47 @@ export function HouseTab({
         </>
       )}
 
-      {/* ================= J. DOCUMENTS AND INVOICES ================= */}
+      {/* ================= J. DOCUMENTS ================= */}
       {section === 'documents' && (
         <>
           <section className="card">
-            <h2>{isIt ? 'Allega fattura, PDF o immagine' : 'Adjuntar factura, PDF o imagen'}</h2>
-            <p className="muted-sm">
-              {isIt
-                ? 'I file vengono salvati privatamente in IndexedDB sul dispositivo e inclusi nei backup.'
-                : 'Los archivos se guardan localmente en IndexedDB en tu dispositivo y se incluyen en las copias de seguridad.'}
-            </p>
+            <h2>{isIt ? 'Allega fattura o ricevuta' : 'Guardar factura, PDF o ticket'}</h2>
             <div className="stack-sm">
               <div className="two-col">
                 <label>
-                  {isIt ? 'Titolo documento' : 'Título del documento'}
-                  <input value={docTitle} onChange={e => setDocTitle(e.target.value)} placeholder="Ej. Factura luz diciembre" />
+                  {isIt ? 'Titolo' : 'Título'}
+                  <input
+                    value={docTitle}
+                    onChange={e => setDocTitle(e.target.value)}
+                    placeholder="Factura luz..."
+                  />
                 </label>
                 <label>
-                  {isIt ? 'Associato a' : 'Asociado a'}
+                  {isIt ? 'Tipo' : 'Asociado a'}
                   <select
                     value={docRelType}
                     onChange={e => setDocRelType(e.target.value as DocumentRelationType)}
                   >
-                    <option value="utility">{isIt ? 'Bolletta utenza' : 'Factura suministro'}</option>
-                    <option value="transaction">{isIt ? 'Spesa / Ricevuta' : 'Gasto / Ticket'}</option>
-                    <option value="fixed_expense">{isIt ? 'Spesa fissa' : 'Gasto fijo'}</option>
-                    <option value="maintenance">{isIt ? 'Manutenzione / Garanzia' : 'Mantenimiento / Garantía'}</option>
-                    <option value="pellet">{isIt ? 'Pellet / Riscaldamento' : 'Pellets / Calefacción'}</option>
-                    <option value="general">{isIt ? 'Generale' : 'General'}</option>
+                    <option value="utility">{isIt ? 'Bolletta' : 'Suministro'}</option>
+                    <option value="transaction">{isIt ? 'Spesa' : 'Ticket compra'}</option>
+                    <option value="fixed_expense">{isIt ? 'Mutuo / Fisso' : 'Mutuo / Recibo'}</option>
+                    <option value="maintenance">{isIt ? 'Garanzia' : 'Garantía / Mant.'}</option>
+                    <option value="pellet">Pellet</option>
+                    <option value="general">{isIt ? 'Altro' : 'General'}</option>
                   </select>
                 </label>
               </div>
               <label>
-                {isIt ? 'Etichette (separate da virgola)' : 'Etiquetas (separadas por coma)'}
-                <input value={docTags} onChange={e => setDocTags(e.target.value)} placeholder="garantia, ravelli, 2026" />
+                {isIt ? 'Tag' : 'Etiquetas'}
+                <input
+                  value={docTags}
+                  onChange={e => setDocTags(e.target.value)}
+                  placeholder="ravelli, luz, 2026"
+                />
               </label>
               <label className="upload-btn">
                 <Upload size={16} />
-                <span>{isIt ? 'Seleziona PDF o immagine' : 'Seleccionar PDF o imagen'}</span>
+                <span>{isIt ? 'Carica PDF o foto' : 'Subir PDF o foto'}</span>
                 <input
                   type="file"
                   accept="application/pdf,image/*"
@@ -946,59 +1159,50 @@ export function HouseTab({
               <input
                 value={docSearch}
                 onChange={e => setDocSearch(e.target.value)}
-                placeholder={isIt ? 'Cerca documenti o tag...' : 'Buscar facturas, títulos o etiquetas...'}
+                placeholder={isIt ? 'Cerca...' : 'Buscar documento...'}
               />
             </div>
             <div className="chip-row">
-              {(['all', 'utility', 'transaction', 'maintenance', 'pellet', 'general'] as const).map(f => (
-                <button
-                  key={f}
-                  className={docFilterType === f ? 'chip active' : 'chip'}
-                  onClick={() => setDocFilterType(f)}
-                >
-                  {f === 'all' ? (isIt ? 'Tutti' : 'Todos') : f}
-                </button>
-              ))}
+              {(['all', 'utility', 'transaction', 'maintenance', 'pellet', 'general'] as const).map(
+                f => (
+                  <button
+                    key={f}
+                    className={docFilterType === f ? 'chip active' : 'chip'}
+                    onClick={() => setDocFilterType(f)}
+                  >
+                    {f === 'all' ? (isIt ? 'Tutti' : 'Todos') : f}
+                  </button>
+                )
+              )}
             </div>
           </div>
 
           <section className="list-stack">
             {filteredDocs.map(doc => (
               <article className="tx-card" key={doc.id}>
-                <span className="tx-icon fixed"><FileText size={17} /></span>
+                <span className="emoji-avatar">📄</span>
                 <div className="tx-main">
                   <b>{doc.title}</b>
                   <small>
-                    {doc.fileName} · {Math.round(doc.sizeBytes / 1024)} KB · {doc.relatedType}
+                    {doc.fileName} · {Math.round(doc.sizeBytes / 1024)} KB
                   </small>
                   {doc.mimeType.startsWith('image/') && (
                     <img src={doc.dataBase64} alt={doc.title} className="doc-thumb" />
                   )}
                 </div>
                 <div className="row-actions">
-                  <a
-                    className="mini-btn success"
-                    href={doc.dataBase64}
-                    download={doc.fileName}
-                    aria-label="Descargar"
-                  >
+                  <a className="mini-btn success" href={doc.dataBase64} download={doc.fileName}>
                     <Download size={14} />
                   </a>
                   <button
                     className="mini-btn danger"
                     onClick={() => doc.id != null && void db.documents.delete(doc.id)}
-                    aria-label="Eliminar"
                   >
                     <Trash2 size={14} />
                   </button>
                 </div>
               </article>
             ))}
-            {filteredDocs.length === 0 && (
-              <div className="empty">
-                {isIt ? 'Nessun documento archiviato.' : 'No hay documentos guardados todavía.'}
-              </div>
-            )}
           </section>
         </>
       )}

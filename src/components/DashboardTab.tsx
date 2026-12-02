@@ -2,28 +2,23 @@ import { useState } from 'react'
 import {
   AlertCircle,
   AlertTriangle,
+  ArrowRight,
   Calculator,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
-  Euro,
+  Eye,
+  EyeOff,
   Info,
-  PiggyBank,
   Plus,
-  ReceiptText,
-  ShieldCheck,
-  Sparkles,
-  TrendingUp,
-  Wallet,
-  Zap
+  Repeat,
+  ShoppingBag,
+  Sparkles
 } from 'lucide-react'
 import {
   Area,
   AreaChart,
-  Bar,
-  BarChart,
   CartesianGrid,
-  Cell,
   ReferenceLine,
   ResponsiveContainer,
   Tooltip,
@@ -35,55 +30,80 @@ import {
   type CashFlowDayPoint,
   type CategoryBudgetStatus,
   type MonthlySummary,
-  type SafeSpendingLimits
+  type SafeSpendingLimits,
+  type UnifiedMovementItem
 } from '../engine/financeEngine'
 import type { FinancialInsight } from '../engine/insightsEngine'
 import { formatMoney, formatMoneyCompact, fromCents, parseAmountToCents } from '../engine/money'
-import { formatMonthLabel, getCategoryLabel, tr } from '../i18n/translations'
-import type { Language } from '../types/models'
+import {
+  formatMonthLabel,
+  formatShortDate,
+  getCategoryLabel,
+  getCategoryVisual,
+  tr
+} from '../i18n/translations'
+import type { Language, ShoppingItem } from '../types/models'
 
 interface DashboardTabProps {
   lang: Language
   yearMonth: string
+  hideBalances: boolean
+  onToggleHideBalances: () => void
   onChangeMonth: (delta: number) => void
   summary: MonthlySummary
   limits: SafeSpendingLimits
   categoryBudgets: CategoryBudgetStatus[]
   insights: FinancialInsight[]
   cashFlow: CashFlowDayPoint[]
-  onQuickAction: (action: 'expense' | 'income' | 'fixed' | 'consumption' | 'budget' | 'insights') => void
+  unifiedFeed: UnifiedMovementItem[]
+  shoppingList: ShoppingItem[]
+  isEmptyDatabase: boolean
+  onLoadDemo: () => void
+  onOpenMovements: () => void
+  onOpenShopping: () => void
+  onQuickAction: (
+    action: 'expense' | 'income' | 'fixed' | 'shopping' | 'consumption' | 'budget'
+  ) => void
 }
-
-const CHART_COLORS = ['#0f766e', '#14b8a6', '#f59e0b', '#3b82f6', '#ec4899', '#8b5cf6', '#ef4444', '#64748b']
 
 export function DashboardTab({
   lang,
   yearMonth,
+  hideBalances,
+  onToggleHideBalances,
   onChangeMonth,
   summary,
   limits,
   categoryBudgets,
   insights,
   cashFlow,
+  unifiedFeed,
+  shoppingList,
+  isEmptyDatabase,
+  onLoadDemo,
+  onOpenMovements,
+  onOpenShopping,
   onQuickAction
 }: DashboardTabProps) {
   const isIt = lang === 'it'
   const [simInput, setSimInput] = useState('')
   const [simAmountCents, setSimAmountCents] = useState<number | null>(null)
 
+  const mask = (cents: number, compact = false) =>
+    hideBalances ? '•••• €' : compact ? formatMoneyCompact(cents, lang) : formatMoney(cents, lang)
+
   const simulation =
     simAmountCents != null && simAmountCents > 0
       ? simulateAffordability(simAmountCents, summary, limits)
       : null
 
-  const chartCategories = categoryBudgets
-    .filter(b => b.actualSpentCents > 0)
-    .map(b => ({
-      name: getCategoryLabel(b.category, lang).split(' ')[0],
-      fullName: getCategoryLabel(b.category, lang),
-      spent: fromCents(b.actualSpentCents),
-      budget: fromCents(b.effectiveMonthlyCents)
-    }))
+  const upcomingItems = summary.fixedObligations.items.filter(
+    i => i.dueThisMonth && !i.isPaid && i.remainingDueCents > 0
+  )
+
+  const recentMovements = unifiedFeed.slice(0, 5)
+  const foodBudget = categoryBudgets.find(b => b.category === 'supermarket')
+  const pendingShoppingCount = shoppingList.filter(s => !s.checked).length
 
   const cashFlowChartData = cashFlow.map(p => ({
     day: p.day,
@@ -91,9 +111,13 @@ export function DashboardTab({
     reserveFloor: fromCents(p.reserveFloorCents)
   }))
 
+  const activeCategoryBars = categoryBudgets
+    .filter(b => b.category !== 'savings' && (b.actualSpentCents > 0 || b.effectiveMonthlyCents > 0))
+    .slice(0, 5)
+
   return (
     <div className="stack">
-      {/* Month switcher */}
+      {/* Month Switcher Pill */}
       <div className="month-bar">
         <button className="icon-pill" onClick={() => onChangeMonth(-1)} aria-label="Mes anterior">
           <ChevronLeft size={18} />
@@ -104,142 +128,372 @@ export function DashboardTab({
         </button>
       </div>
 
-      {/* Hero Safe Spending Card */}
-      <section className={`safe-card ${limits.deficitCents > 0 ? 'danger' : ''}`}>
-        <div className="safe-top">
-          <div className="safe-label">
-            <Wallet size={17} />
-            <span>{tr(lang, 'safeTodayQuestion')}</span>
-          </div>
-          {summary.dataConfidence !== 'complete' && (
-            <span className="confidence-pill">
-              {summary.dataConfidence === 'insufficient'
-                ? isIt
-                  ? 'Dati incompleti'
-                  : 'Datos incompletos'
-                : isIt
-                  ? 'Stima parziale'
-                  : 'Estimación parcial'}
+      {/* Onboarding Banner when brand new */}
+      {isEmptyDatabase && (
+        <section className="onboarding-bento">
+          <div className="onboarding-text">
+            <span className="ai-ready-pill">
+              <Sparkles size={12} /> {isIt ? 'Benvenuto in CASA' : 'Bienvenido a CASA'}
             </span>
-          )}
+            <h2>
+              {isIt
+                ? 'Inizia in 10 secondi o esplora un esempio reale'
+                : 'Configura tu Nómina y Mutuo una sola vez, o explora el ejemplo'}
+            </h2>
+            <p>
+              {isIt
+                ? 'Le spese fisse mensili (Mutuo, Luce, Stipendio) si impostano una volta e compaiono automaticamente ogni mese.'
+                : 'Los fijos mensuales (Mutuo, Luz, Nómina) se guardan una sola vez y aparecen solos todos los meses.'}
+            </p>
+          </div>
+          <div className="two-col">
+            <button className="primary-glow" onClick={onLoadDemo}>
+              ✨ {tr(lang, 'loadDemo')}
+            </button>
+            <button className="secondary" onClick={() => onQuickAction('fixed')}>
+              <Repeat size={15} /> {isIt ? 'Aggiungi Mutuo/Fisso' : 'Añadir Mutuo / Fijo'}
+            </button>
+          </div>
+        </section>
+      )}
+
+      {/* Cinematic Hero Card (Copilot Money "Free to Spend" Style) */}
+      <section className={`safe-card ${limits.deficitCents > 0 ? 'danger' : ''}`}>
+        <div className="safe-glow" />
+        <div className="safe-top">
+          <span className="safe-eyebrow">{tr(lang, 'safeTodayQuestion')}</span>
+          <div className="row-actions">
+            {summary.dataConfidence !== 'complete' && (
+              <span className="confidence-pill">
+                {summary.dataConfidence === 'insufficient'
+                  ? isIt
+                    ? 'Senza entrate'
+                    : 'Sin ingresos'
+                  : isIt
+                    ? 'Parziale'
+                    : 'Parcial'}
+              </span>
+            )}
+            <button
+              className="eye-btn"
+              onClick={onToggleHideBalances}
+              aria-label="Ocultar o mostrar importes"
+            >
+              {hideBalances ? <EyeOff size={15} /> : <Eye size={15} />}
+            </button>
+          </div>
         </div>
 
-        <strong className="hero-amount">{formatMoney(limits.dailySafeCents, lang)}</strong>
+        <strong className="hero-amount tabular">{mask(limits.dailySafeCents)}</strong>
 
         <p className="hero-sub">
           {limits.explanationCode === 'no_income' &&
             (isIt
-              ? 'Registra almeno un reddito mensile per calcolare il limite sicuro reale.'
-              : 'Registra tus ingresos del mes para calcular cuánto puedes gastar hoy sin riesgo.')}
+              ? 'Aggiungi il tuo Stipendio automatico [R] per calcolare il margine reale.'
+              : 'Añade tu Nómina automática [R] para activar el cálculo diario real.')}
           {limits.explanationCode === 'deficit' &&
             (isIt
-              ? `Attenzione: impegni e riserve superano il margine di ${formatMoney(limits.deficitCents, lang)}.`
-              : `Atención: compromisos y reservas superan tu margen en ${formatMoney(limits.deficitCents, lang)}.`)}
+              ? `Impegni superiori alle entrate di ${mask(limits.deficitCents)}.`
+              : `Tus compromisos superan el margen en ${mask(limits.deficitCents)}.`)}
           {limits.explanationCode === 'cash_on_hand' &&
             (isIt
-              ? `Basato sul denaro già incassato, proteggendo ${formatMoney(limits.upcomingBillsBeforeNextIncomeCents, lang)} di bollette in arrivo.`
-              : `Calculado sobre liquidez real recibida, protegiendo ${formatMoney(limits.upcomingBillsBeforeNextIncomeCents, lang)} en recibos pendientes.`)}
+              ? `Protetti ${mask(limits.upcomingBillsBeforeNextIncomeCents)} di addebiti automatici in arrivo.`
+              : `Ya descontados ${mask(limits.upcomingBillsBeforeNextIncomeCents)} de recibos automáticos próximos.`)}
           {limits.explanationCode === 'projected_income' &&
             (isIt
-              ? 'Proiezione su entrate previste non ancora incassate: spendi con prudenza.'
-              : 'Proyección sobre ingresos esperados aún no cobrados: gasta con prudencia.')}
+              ? 'Calcolato sulle entrate previste del mese.'
+              : 'Calculado sobre tus ingresos previstos del mes.')}
         </p>
 
         <div className="safe-meta">
-          <span>
-            <b>{formatMoney(limits.weeklySafeCents, lang)}</b>
+          <div className="safe-stat">
+            <b className="tabular">{mask(limits.weeklySafeCents)}</b>
             <small>{tr(lang, 'perWeek')}</small>
-          </span>
-          <span>
-            <b>{formatMoney(summary.monthlyAvailableCents, lang)}</b>
+          </div>
+          <div className="safe-stat">
+            <b className="tabular">{mask(summary.monthlyAvailableCents)}</b>
             <small>{tr(lang, 'availableMonth')}</small>
-          </span>
-          <span>
-            <b>{formatMoney(summary.upcomingFixedCents, lang)}</b>
+          </div>
+          <div className="safe-stat">
+            <b className="tabular">{mask(summary.upcomingFixedCents)}</b>
             <small>{tr(lang, 'upcomingBills')}</small>
-          </span>
+          </div>
         </div>
       </section>
 
-      {/* 6 Quick Actions */}
-      <section className="quick-actions-6">
+      {/* Quick Action Strip */}
+      <section className="quick-pill-bar">
         <button onClick={() => onQuickAction('expense')}>
-          <span className="action-icon expense"><Plus size={19} /></span>
-          <b>{tr(lang, 'quickExpense')}</b>
+          <span>💸</span> {tr(lang, 'quickExpense')}
         </button>
         <button onClick={() => onQuickAction('income')}>
-          <span className="action-icon income"><Euro size={19} /></span>
-          <b>{tr(lang, 'quickIncome')}</b>
+          <span>💰</span> {tr(lang, 'quickIncome')}
         </button>
         <button onClick={() => onQuickAction('fixed')}>
-          <span className="action-icon fixed"><ReceiptText size={19} /></span>
-          <b>{tr(lang, 'quickFixed')}</b>
+          <span>🏦</span> {tr(lang, 'quickFixed')}
+        </button>
+        <button onClick={() => onQuickAction('shopping')}>
+          <span>🛒</span> {tr(lang, 'quickShopping')}
         </button>
         <button onClick={() => onQuickAction('consumption')}>
-          <span className="action-icon utility"><Zap size={19} /></span>
-          <b>{tr(lang, 'quickConsumption')}</b>
-        </button>
-        <button onClick={() => onQuickAction('budget')}>
-          <span className="action-icon budget"><TrendingUp size={19} /></span>
-          <b>{tr(lang, 'quickBudget')}</b>
-        </button>
-        <button onClick={() => onQuickAction('insights')}>
-          <span className="action-icon insight"><Sparkles size={19} /></span>
-          <b>{tr(lang, 'quickInsights')}</b>
+          <span>⚡</span> {tr(lang, 'quickConsumption')}
         </button>
       </section>
 
-      {/* Financial Metrics Grid: Clear Separation of Received/Expected, Paid/Upcoming, Reserves/Savings */}
-      <section className="metrics-grid">
-        <article className="metric-card">
-          <span className="metric-title">{isIt ? 'Entrate mese' : 'Ingresos del mes'}</span>
-          <strong className="positive">{formatMoney(summary.totalIncomeCents, lang)}</strong>
-          <small>
-            {tr(lang, 'incomeReceived')}: {formatMoneyCompact(summary.receivedIncomeCents, lang)} ·{' '}
-            {tr(lang, 'incomeExpected')}: {formatMoneyCompact(summary.expectedIncomeCents, lang)}
-          </small>
-        </article>
+      {/* Upcoming Automatic Bills Horizontal Strip (Copilot Money style) */}
+      {upcomingItems.length > 0 && (
+        <section className="upcoming-strip-wrap">
+          <div className="section-label-row">
+            <span>
+              <Repeat size={13} />{' '}
+              {isIt ? 'PROSSIMI ADDEBITI AUTOMATICI [R]' : 'PRÓXIMOS COBROS AUTOMÁTICOS [R]'}
+            </span>
+          </div>
+          <div className="upcoming-strip">
+            {upcomingItems.map(item => {
+              const vis = getCategoryVisual(item.expense.category)
+              return (
+                <div className="upcoming-chip" key={item.expense.id}>
+                  <span className="up-emoji">{vis.emoji}</span>
+                  <div>
+                    <b>{item.expense.name}</b>
+                    <small>
+                      {isIt ? 'Giorno' : 'Día'} {item.expense.paymentDay} ·{' '}
+                      {mask(item.remainingDueCents)}
+                    </small>
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+        </section>
+      )}
 
-        <article className="metric-card">
-          <span className="metric-title">{isIt ? 'Spese fisse' : 'Gastos fijos'}</span>
-          <strong>{formatMoney(summary.totalFixedCommitmentCents, lang)}</strong>
-          <small>
-            {tr(lang, 'fixedPaid')}: {formatMoneyCompact(summary.paidFixedCents, lang)} ·{' '}
-            {tr(lang, 'fixedUpcoming')}: {formatMoneyCompact(summary.upcomingFixedCents, lang)}
-          </small>
-        </article>
-
-        <article className="metric-card">
-          <span className="metric-title">{tr(lang, 'variableExpenses')}</span>
-          <strong>{formatMoney(summary.variableSpentCents, lang)}</strong>
-          <small>
-            {isIt ? 'Margine libero:' : 'Margen libre:'}{' '}
-            {formatMoneyCompact(summary.discretionaryPoolCents, lang)}
-          </small>
-        </article>
-
-        <article className="metric-card">
-          <span className="metric-title">
-            <ShieldCheck size={13} /> {tr(lang, 'reservedMoney')} &amp; <PiggyBank size={13} />
-          </span>
-          <strong>
-            {formatMoney(
-              summary.plannedReserveCents + summary.nonMonthlyReserveCents + summary.plannedSavingsCents,
-              lang
-            )}
-          </strong>
-          <small>
-            {tr(lang, 'savingsAllocation')}: {formatMoneyCompact(summary.plannedSavingsCents, lang)} ·{' '}
-            {tr(lang, 'nonMonthlyReserve')}: {formatMoneyCompact(summary.nonMonthlyReserveCents, lang)}
-          </small>
-        </article>
-      </section>
-
-      {/* Can I afford an unexpected purchase? Simulator */}
+      {/* PROMINENT RECENT MOVEMENTS RIGHT ON HOME */}
       <section className="card">
         <div className="card-head">
           <h2>
-            <Calculator size={17} /> {tr(lang, 'affordabilityTitle')}
+            {isIt ? 'Ultimi movimenti' : 'Últimos movimientos'}
+            <span className="pill-subtle">{unifiedFeed.length}</span>
+          </h2>
+          <button className="link-btn" onClick={onOpenMovements}>
+            {isIt ? 'Vedi tutti' : 'Ver todos'} <ArrowRight size={14} />
+          </button>
+        </div>
+
+        {recentMovements.length > 0 ? (
+          <div className="compact-feed">
+            {recentMovements.map(item => {
+              const vis = getCategoryVisual(item.category)
+              return (
+                <div className="compact-tx" key={item.uid} onClick={onOpenMovements}>
+                  <span className="emoji-avatar sm" style={{ background: vis.bg }}>
+                    {vis.emoji}
+                  </span>
+                  <div className="tx-main">
+                    <b>
+                      {item.description}
+                      {item.source === 'recurring' && <span className="r-badge">R</span>}
+                    </b>
+                    <small>
+                      {formatShortDate(item.date, lang)} · {getCategoryLabel(item.category, lang)}
+                      {item.state === 'scheduled'
+                        ? isIt
+                          ? ' · Programmato'
+                          : ' · Programado'
+                        : ''}
+                    </small>
+                  </div>
+                  <strong className={`tabular ${item.type === 'income' ? 'positive' : ''}`}>
+                    {item.type === 'income' ? '+' : '-'}
+                    {mask(item.amountCents)}
+                  </strong>
+                </div>
+              )
+            })}
+          </div>
+        ) : (
+          <div className="empty-inline">
+            <span>{tr(lang, 'noDataYet')}</span>
+            <button className="primary-sm" onClick={() => onQuickAction('expense')}>
+              <Plus size={14} /> {tr(lang, 'quickExpense')}
+            </button>
+          </div>
+        )}
+      </section>
+
+      {/* Bento 2x2 Overview + Food & Smart Shopping Tile */}
+      <section className="bento-grid">
+        <article className="bento-tile">
+          <span className="metric-title">{isIt ? 'Entrate mese' : 'Ingresos mes'}</span>
+          <strong className="positive tabular">{mask(summary.totalIncomeCents)}</strong>
+          <small>
+            {tr(lang, 'incomeReceived')}: {mask(summary.receivedIncomeCents, true)} ·{' '}
+            {tr(lang, 'incomeExpected')}: {mask(summary.expectedIncomeCents, true)}
+          </small>
+        </article>
+
+        <article className="bento-tile">
+          <span className="metric-title">{isIt ? 'Fissi & Mutuo [R]' : 'Fijos y Mutuo [R]'}</span>
+          <strong className="tabular">{mask(summary.totalFixedCommitmentCents)}</strong>
+          <small>
+            {tr(lang, 'fixedPaid')}: {mask(summary.paidFixedCents, true)} ·{' '}
+            {tr(lang, 'fixedUpcoming')}: {mask(summary.upcomingFixedCents, true)}
+          </small>
+        </article>
+
+        <article className="bento-tile">
+          <span className="metric-title">{tr(lang, 'variableExpenses')}</span>
+          <strong className="tabular">{mask(summary.variableSpentCents)}</strong>
+          <small>
+            {isIt ? 'Su margine di' : 'De un margen de'} {mask(summary.discretionaryPoolCents, true)}
+          </small>
+        </article>
+
+        <article className="bento-tile">
+          <span className="metric-title">{tr(lang, 'reservedMoney')}</span>
+          <strong className="tabular">
+            {mask(
+              summary.plannedReserveCents +
+                summary.nonMonthlyReserveCents +
+                summary.plannedSavingsCents
+            )}
+          </strong>
+          <small>
+            {tr(lang, 'savingsAllocation')}: {mask(summary.plannedSavingsCents, true)}
+          </small>
+        </article>
+
+        {/* Wide Bento Tile: Food Budget + Smart Shopping List & Meals */}
+        {foodBudget && (
+          <article className="bento-tile wide food-bento" onClick={onOpenShopping}>
+            <div className="food-bento-left">
+              <span className="eyebrow-accent">
+                <ShoppingBag size={13} />{' '}
+                {isIt ? 'SPESA ALIMENTARE & CUCINA' : 'COMPRA COMIDA & MENÚ'}
+              </span>
+              <strong className="tabular">{mask(foodBudget.remainingCents)}</strong>
+              <small>
+                {isIt
+                  ? `Disponibili per supermercato (${mask(foodBudget.recommendedWeeklyCents)}/sett.)`
+                  : `Disponibles para comida (${mask(foodBudget.recommendedWeeklyCents)}/sem.)`}
+              </small>
+            </div>
+            <div className="food-bento-right">
+              <span className="shopping-count-badge">
+                🛒 {pendingShoppingCount} {isIt ? 'in lista' : 'en lista'}
+              </span>
+              <span className="link-btn">
+                {isIt ? 'Apri lista' : 'Abrir compra'} <ArrowRight size={14} />
+              </span>
+            </div>
+          </article>
+        )}
+      </section>
+
+      {/* Vivid Category Pacing Bars */}
+      {activeCategoryBars.length > 0 && (
+        <section className="card">
+          <div className="card-head">
+            <h2>{tr(lang, 'categoryBreakdown')}</h2>
+            <button className="link-btn" onClick={() => onQuickAction('budget')}>
+              {tr(lang, 'navBudget')} <ArrowRight size={14} />
+            </button>
+          </div>
+          <div className="vivid-bars">
+            {activeCategoryBars.map(b => {
+              const vis = getCategoryVisual(b.category)
+              const pct = Math.min(100, b.percentUsed)
+              return (
+                <div className="vivid-bar-row" key={b.category}>
+                  <div className="vivid-bar-top">
+                    <span>
+                      {vis.emoji} <b>{getCategoryLabel(b.category, lang)}</b>
+                    </span>
+                    <span className="tabular">
+                      <b>{mask(b.actualSpentCents)}</b>{' '}
+                      <small>/ {mask(b.effectiveMonthlyCents, true)}</small>
+                    </span>
+                  </div>
+                  <div className="bar-track">
+                    <i
+                      style={{
+                        width: `${pct}%`,
+                        background:
+                          b.status === 'overrun'
+                            ? 'var(--danger)'
+                            : b.status === 'warning'
+                              ? 'var(--warning)'
+                              : vis.color
+                      }}
+                    />
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+        </section>
+      )}
+
+      {/* Cash-Flow Pacing AreaChart */}
+      {summary.totalIncomeCents > 0 && (
+        <section className="card">
+          <div className="card-head">
+            <h2>{tr(lang, 'cashFlowTitle')}</h2>
+            <span className="pill-subtle">{isIt ? 'Giorni 1–31' : 'Días 1–31'}</span>
+          </div>
+          <div className="chart-wrap">
+            <ResponsiveContainer width="100%" height={190}>
+              <AreaChart
+                data={cashFlowChartData}
+                margin={{ top: 8, right: 8, left: -16, bottom: 0 }}
+              >
+                <defs>
+                  <linearGradient id="casaNeon" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="5%" stopColor="#10b981" stopOpacity={0.45} />
+                    <stop offset="95%" stopColor="#10b981" stopOpacity={0.0} />
+                  </linearGradient>
+                </defs>
+                <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
+                <XAxis dataKey="day" tick={{ fontSize: 11, fill: 'var(--muted)' }} />
+                <YAxis tick={{ fontSize: 11, fill: 'var(--muted)' }} />
+                <Tooltip
+                  contentStyle={{
+                    background: 'var(--surface)',
+                    borderColor: 'var(--border)',
+                    borderRadius: 12
+                  }}
+                  formatter={(v: unknown) => [
+                    `€${Number(v).toFixed(2)}`,
+                    isIt ? 'Liquidità' : 'Liquidez'
+                  ]}
+                  labelFormatter={d => `${isIt ? 'Giorno' : 'Día'} ${d}`}
+                />
+                {cashFlowChartData[0]?.reserveFloor > 0 && (
+                  <ReferenceLine
+                    y={cashFlowChartData[0].reserveFloor}
+                    stroke="#f59e0b"
+                    strokeDasharray="4 4"
+                  />
+                )}
+                <Area
+                  type="monotone"
+                  dataKey="balance"
+                  stroke="#10b981"
+                  strokeWidth={2.5}
+                  fill="url(#casaNeon)"
+                />
+              </AreaChart>
+            </ResponsiveContainer>
+          </div>
+        </section>
+      )}
+
+      {/* Unexpected Purchase Simulator */}
+      <section className="card">
+        <div className="card-head">
+          <h2>
+            <Calculator size={16} /> {tr(lang, 'affordabilityTitle')}
           </h2>
         </div>
         <form
@@ -264,108 +518,37 @@ export function DashboardTab({
         {simulation && (
           <div className={`sim-result ${simulation.verdict}`}>
             <div className="sim-badge">
-              {simulation.verdict === 'affordable' && <CheckCircle2 size={18} />}
-              {simulation.verdict === 'tight' && <AlertTriangle size={18} />}
-              {simulation.verdict === 'not_recommended' && <AlertCircle size={18} />}
+              {simulation.verdict === 'affordable' && <CheckCircle2 size={17} />}
+              {simulation.verdict === 'tight' && <AlertTriangle size={17} />}
+              {simulation.verdict === 'not_recommended' && <AlertCircle size={17} />}
               <strong>
                 {simulation.verdict === 'affordable'
                   ? isIt
-                    ? 'Sì, puoi permettertelo senza squilibrare il mese'
-                    : 'Sí, puedes permitírtelo sin descuadrar el mes'
+                    ? 'Sì, rientra comodamente nel tuo margine'
+                    : 'Sí, entra cómodamente en tu margen'
                   : simulation.verdict === 'tight'
                     ? isIt
-                      ? 'Possibile, ma riduce sensibilmente il margine giornaliero'
-                      : 'Es asumible, pero ajustará bastante tu margen diario'
+                      ? 'Fattibile, ma riduce il limite giornaliero'
+                      : 'Asumible, pero ajustará tu límite diario'
                     : isIt
-                      ? 'Non consigliato: supera il saldo disponibile del mese'
-                      : 'No recomendado: supera tu saldo disponible del mes'}
+                      ? 'Sconsigliato: intacca le tue riserve'
+                      : 'No recomendado: supera tu saldo libre'}
               </strong>
             </div>
             <p>
               {isIt
-                ? `Dopo ${formatMoney(simulation.purchaseCents, lang)}, il limite giornaliero scenderebbe a ${formatMoney(simulation.newDailySafeCents, lang)}/giorno e il residuo mensile a ${formatMoney(simulation.remainingMonthlyAfterCents, lang)}.`
-                : `Tras gastar ${formatMoney(simulation.purchaseCents, lang)}, tu límite diario bajaría a ${formatMoney(simulation.newDailySafeCents, lang)}/día y tu saldo mensual restante quedaría en ${formatMoney(simulation.remainingMonthlyAfterCents, lang)}.`}
+                ? `Nuovo limite giornaliero: ${formatMoney(simulation.newDailySafeCents, lang)}/giorno · Residuo mese: ${formatMoney(simulation.remainingMonthlyAfterCents, lang)}.`
+                : `Nuevo límite diario: ${formatMoney(simulation.newDailySafeCents, lang)}/día · Margen restante: ${formatMoney(simulation.remainingMonthlyAfterCents, lang)}.`}
             </p>
           </div>
         )}
       </section>
 
-      {/* Cash-flow Forecast Chart (Recharts) */}
-      {summary.totalIncomeCents > 0 && (
-        <section className="card">
-          <div className="card-head">
-            <h2>{tr(lang, 'cashFlowTitle')}</h2>
-            <span className="pill-subtle">
-              {isIt ? 'Giorno 1 – fine mese' : 'Día 1 – fin de mes'}
-            </span>
-          </div>
-          <div className="chart-wrap">
-            <ResponsiveContainer width="100%" height={200}>
-              <AreaChart data={cashFlowChartData} margin={{ top: 8, right: 8, left: -14, bottom: 0 }}>
-                <defs>
-                  <linearGradient id="casaFlow" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#0f766e" stopOpacity={0.35} />
-                    <stop offset="95%" stopColor="#0f766e" stopOpacity={0.02} />
-                  </linearGradient>
-                </defs>
-                <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
-                <XAxis dataKey="day" tick={{ fontSize: 11, fill: 'var(--muted)' }} />
-                <YAxis tick={{ fontSize: 11, fill: 'var(--muted)' }} />
-                <Tooltip
-                  formatter={(v: unknown) => [`€${Number(v).toFixed(2)}`, isIt ? 'Saldo stimato' : 'Saldo previsto']}
-                  labelFormatter={d => `${isIt ? 'Giorno' : 'Día'} ${d}`}
-                />
-                {cashFlowChartData[0]?.reserveFloor > 0 && (
-                  <ReferenceLine
-                    y={cashFlowChartData[0].reserveFloor}
-                    stroke="#f59e0b"
-                    strokeDasharray="4 4"
-                  />
-                )}
-                <Area
-                  type="monotone"
-                  dataKey="balance"
-                  stroke="#0f766e"
-                  strokeWidth={2.5}
-                  fill="url(#casaFlow)"
-                />
-              </AreaChart>
-            </ResponsiveContainer>
-          </div>
-        </section>
-      )}
-
-      {/* Variable Category Chart */}
-      {chartCategories.length > 0 && (
-        <section className="card">
-          <div className="card-head">
-            <h2>{tr(lang, 'categoryBreakdown')}</h2>
-          </div>
-          <div className="chart-wrap">
-            <ResponsiveContainer width="100%" height={200}>
-              <BarChart data={chartCategories} margin={{ top: 8, right: 8, left: -14, bottom: 0 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
-                <XAxis dataKey="name" tick={{ fontSize: 11, fill: 'var(--muted)' }} />
-                <YAxis tick={{ fontSize: 11, fill: 'var(--muted)' }} />
-                <Tooltip
-                  formatter={(v: unknown) => [`€${Number(v).toFixed(2)}`, isIt ? 'Speso' : 'Gastado']}
-                />
-                <Bar dataKey="spent" radius={[6, 6, 0, 0]}>
-                  {chartCategories.map((_, idx) => (
-                    <Cell key={idx} fill={CHART_COLORS[idx % CHART_COLORS.length]} />
-                  ))}
-                </Bar>
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
-        </section>
-      )}
-
-      {/* Proactive Financial Intelligence & Recommendations */}
+      {/* Financial Intelligence Insights */}
       <section className="card" id="casa-insights">
         <div className="card-head">
           <h2>
-            <Sparkles size={17} /> {tr(lang, 'insightsTitle')}
+            <Sparkles size={16} /> {tr(lang, 'insightsTitle')}
           </h2>
           <span className="pill-subtle">{insights.length}</span>
         </div>
@@ -375,41 +558,37 @@ export function DashboardTab({
             <article key={item.id} className={`insight-item ${item.severity}`}>
               <div className="insight-top">
                 <span className="insight-badge">
-                  {item.severity === 'high' && <AlertCircle size={15} />}
-                  {item.severity === 'medium' && <AlertTriangle size={15} />}
-                  {item.severity === 'info' && <Info size={15} />}
-                  {item.severity === 'positive' && <CheckCircle2 size={15} />}
+                  {item.severity === 'high' && <AlertCircle size={14} />}
+                  {item.severity === 'medium' && <AlertTriangle size={14} />}
+                  {item.severity === 'info' && <Info size={14} />}
+                  {item.severity === 'positive' && <CheckCircle2 size={14} />}
                   {item.classification === 'real_problem'
                     ? isIt
-                      ? 'Problema reale'
-                      : 'Problema real'
+                      ? 'Attenzione reale'
+                      : 'Alerta real'
                     : item.classification === 'temporary_variation'
                       ? isIt
-                        ? 'Variazione temporanea'
-                        : 'Variación temporal'
+                        ? 'Variazione puntuale'
+                        : 'Variación puntual'
                       : item.classification === 'insufficient_data'
                         ? isIt
-                          ? 'Dati insufficienti'
-                          : 'Datos insuficientes'
+                          ? 'In attesa di storico'
+                          : 'Faltan datos'
                         : isIt
-                          ? 'Buon margine'
-                          : 'Buen margen'}
+                          ? 'Ottimo ritmo'
+                          : 'Buen ritmo'}
                 </span>
-                {item.amountCents > 0 && <strong>{formatMoney(item.amountCents, lang)}</strong>}
+                {item.amountCents > 0 && (
+                  <strong className="tabular">{mask(item.amountCents)}</strong>
+                )}
               </div>
-
               <h3>{item.title}</h3>
               <p>{item.whatHappened}</p>
-              <p className="insight-why">
-                <b>{isIt ? 'Perché conta:' : 'Por qué importa:'}</b> {item.whyItMatters}
-              </p>
               <div className="insight-action">
                 <span>
-                  <b>{isIt ? 'Azione:' : 'Acción:'}</b> {item.action}
+                  <b>👉</b> {item.action}
                 </span>
-                <small>
-                  <b>{isIt ? 'Impatto:' : 'Impacto estimado:'}</b> {item.estimatedImpact}
-                </small>
+                <small>{item.estimatedImpact}</small>
               </div>
             </article>
           ))}

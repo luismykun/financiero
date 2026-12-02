@@ -1,10 +1,11 @@
 import { useState } from 'react'
-import { AlertTriangle, Euro, X } from 'lucide-react'
+import { AlertTriangle, Repeat, X } from 'lucide-react'
 import { db } from '../db/database'
 import { detectDuplicateTransaction } from '../engine/financeEngine'
 import { centsToInput, formatMoney, parseAmountToCents } from '../engine/money'
 import {
   getCategoryLabel,
+  getCategoryVisual,
   getFixedCategoryLabel,
   getFrequencyLabel,
   getIncomeTypeLabel
@@ -23,54 +24,142 @@ import {
 
 const INCOME_TYPES: IncomeType[] = ['salary', 'additional', 'recurring', 'occasional', 'other']
 
-interface TransactionModalProps {
-  mode: 'expense' | 'income'
+interface UnifiedEntryModalProps {
+  initialMode: 'expense' | 'income'
+  initialRecurring?: boolean
   lang: Language
-  editing?: Transaction | null
+  editingTx?: Transaction | null
+  editingFixed?: FixedExpense | null
   existingTransactions: Transaction[]
   defaultDate: string
   onClose: () => void
   onSaved: (msg: string) => void
 }
 
-export function TransactionModal({
-  mode,
+export function UnifiedEntryModal({
+  initialMode,
+  initialRecurring = false,
   lang,
-  editing,
+  editingTx,
+  editingFixed,
   existingTransactions,
   defaultDate,
   onClose,
   onSaved
-}: TransactionModalProps) {
+}: UnifiedEntryModalProps) {
   const isIt = lang === 'it'
-  const [amount, setAmount] = useState(editing ? centsToInput(editing.amountCents) : '')
-  const [description, setDescription] = useState(editing?.description ?? '')
-  const [category, setCategory] = useState(
-    editing?.category ?? (mode === 'income' ? 'salary' : 'supermarket')
+
+  const derivedMode: 'expense' | 'income' = editingFixed
+    ? editingFixed.kind === 'income'
+      ? 'income'
+      : 'expense'
+    : editingTx
+      ? editingTx.type
+      : initialMode
+
+  const [mode, setMode] = useState<'expense' | 'income'>(derivedMode)
+  const [isRecurring, setIsRecurring] = useState<boolean>(
+    Boolean(editingFixed) || initialRecurring
   )
-  const [incomeType, setIncomeType] = useState<IncomeType>(editing?.incomeType ?? 'salary')
-  const [status, setStatus] = useState<TransactionStatus>(editing?.status ?? 'completed')
-  const [date, setDate] = useState(editing?.date ?? defaultDate)
-  const [notes, setNotes] = useState(editing?.notes ?? '')
+
+  const [amount, setAmount] = useState(
+    editingFixed
+      ? centsToInput(editingFixed.amountCents)
+      : editingTx
+        ? centsToInput(editingTx.amountCents)
+        : ''
+  )
+  const [description, setDescription] = useState(
+    editingFixed?.name ?? editingTx?.description ?? ''
+  )
+
+  const [varCategory, setVarCategory] = useState<string>(
+    editingTx && editingTx.type === 'expense' ? editingTx.category : 'supermarket'
+  )
+  const [fixedCategory, setFixedCategory] = useState<FixedCategory>(
+    editingFixed && (editingFixed.kind ?? 'expense') === 'expense'
+      ? (editingFixed.category as FixedCategory)
+      : 'rent_mortgage'
+  )
+  const [incomeType, setIncomeType] = useState<IncomeType>(
+    editingFixed && editingFixed.kind === 'income'
+      ? (editingFixed.category as IncomeType)
+      : editingTx?.incomeType ?? 'salary'
+  )
+
+  const [status, setStatus] = useState<TransactionStatus>(editingTx?.status ?? 'completed')
+  const [date, setDate] = useState(editingTx?.date ?? editingFixed?.startDate ?? defaultDate)
+  const [frequency, setFrequency] = useState<Frequency>(editingFixed?.frequency ?? 'monthly')
+  const [paymentDay, setPaymentDay] = useState(
+    String(editingFixed?.paymentDay ?? (Number(defaultDate.slice(8, 10)) || 1))
+  )
+  const [dueMonth, setDueMonth] = useState(
+    String(editingFixed?.dueMonth ?? (Number(defaultDate.slice(5, 7)) || 1))
+  )
+  const [notes, setNotes] = useState(editingFixed?.notes ?? editingTx?.notes ?? '')
   const [duplicateWarning, setDuplicateWarning] = useState<Transaction | null>(null)
 
-  async function save(forceDuplicate = false) {
+  async function handleSave(forceDuplicate = false) {
     const cents = parseAmountToCents(amount)
     if (cents <= 0) return
+
+    // 1. Recurring rule (Mutuo, Alquiler, Luz, Nómina mensual, etc.) -> saved ONCE, applies every period automatically!
+    if (isRecurring) {
+      const cat = mode === 'income' ? incomeType : fixedCategory
+      const fallbackName =
+        mode === 'income'
+          ? getIncomeTypeLabel(incomeType, lang)
+          : getFixedCategoryLabel(fixedCategory, lang)
+
+      const record: FixedExpense = {
+        ...(editingFixed?.id != null ? { id: editingFixed.id } : {}),
+        kind: mode,
+        name: description.trim() || fallbackName,
+        category: cat,
+        amountCents: cents,
+        frequency,
+        paymentDay: Math.min(31, Math.max(1, Number(paymentDay) || 1)),
+        dueMonth:
+          frequency !== 'monthly' ? Math.min(12, Math.max(1, Number(dueMonth) || 1)) : undefined,
+        autoPost: true,
+        skippedMonths: editingFixed?.skippedMonths ?? [],
+        active: editingFixed?.active ?? true,
+        startDate: editingFixed?.startDate ?? `${date.slice(0, 7)}-01`,
+        notes: notes.trim() || undefined,
+        createdAt: editingFixed?.createdAt ?? Date.now()
+      }
+
+      if (editingFixed?.id != null) {
+        await db.fixedExpenses.put(record)
+        onSaved(isIt ? 'Regola automatica aggiornata' : 'Automático actualizado')
+      } else {
+        await db.fixedExpenses.add(record)
+        onSaved(
+          isIt
+            ? 'Salvato: si ripeterà automaticamente ogni mese'
+            : 'Guardado: se aplicará automáticamente cada mes'
+        )
+      }
+      onClose()
+      return
+    }
+
+    // 2. One-off manual movement
+    const chosenCat = mode === 'income' ? incomeType : varCategory
+    const fallbackDesc =
+      mode === 'income'
+        ? getIncomeTypeLabel(incomeType, lang)
+        : getCategoryLabel(chosenCat, lang)
 
     const candidate = {
       type: mode,
       amountCents: cents,
-      description:
-        description.trim() ||
-        (mode === 'income'
-          ? getIncomeTypeLabel(incomeType, lang)
-          : getCategoryLabel(category, lang)),
-      category: mode === 'income' ? incomeType : category,
+      description: description.trim() || fallbackDesc,
+      category: chosenCat,
       date
     }
 
-    if (!editing && !forceDuplicate) {
+    if (!editingTx && !forceDuplicate) {
       const dup = detectDuplicateTransaction(candidate, existingTransactions)
       if (dup) {
         setDuplicateWarning(dup)
@@ -79,7 +168,7 @@ export function TransactionModal({
     }
 
     const record: Transaction = {
-      ...(editing ? { id: editing.id } : {}),
+      ...(editingTx?.id != null ? { id: editingTx.id } : {}),
       type: mode,
       amountCents: cents,
       description: candidate.description,
@@ -87,12 +176,12 @@ export function TransactionModal({
       date,
       status,
       incomeType: mode === 'income' ? incomeType : undefined,
-      fixedExpenseId: editing?.fixedExpenseId,
+      fixedExpenseId: editingTx?.fixedExpenseId,
       notes: notes.trim() || undefined,
-      createdAt: editing?.createdAt ?? Date.now()
+      createdAt: editingTx?.createdAt ?? Date.now()
     }
 
-    if (editing?.id != null) {
+    if (editingTx?.id != null) {
       await db.transactions.put(record)
       onSaved(isIt ? 'Movimento aggiornato' : 'Movimiento actualizado')
     } else {
@@ -111,312 +200,280 @@ export function TransactionModal({
   }
 
   return (
-    <div className="overlay" role="dialog" aria-modal="true" onClick={e => e.target === e.currentTarget && onClose()}>
+    <div
+      className="overlay"
+      role="dialog"
+      aria-modal="true"
+      onClick={e => e.target === e.currentTarget && onClose()}
+    >
       <form
-        className="modal"
+        className="sheet"
         onSubmit={e => {
           e.preventDefault()
-          void save(false)
+          void handleSave(false)
         }}
       >
-        <div className="modal-head">
-          <h2>
-            {editing
-              ? isIt
-                ? 'Modifica movimento'
-                : 'Editar movimiento'
-              : mode === 'income'
+        <div className="sheet-handle" />
+        <div className="sheet-head">
+          {!editingTx && !editingFixed ? (
+            <div className="mode-pills">
+              <button
+                type="button"
+                className={mode === 'expense' ? 'mode-pill active-expense' : 'mode-pill'}
+                onClick={() => setMode('expense')}
+              >
+                {isIt ? 'Spesa' : 'Gasto'}
+              </button>
+              <button
+                type="button"
+                className={mode === 'income' ? 'mode-pill active-income' : 'mode-pill'}
+                onClick={() => setMode('income')}
+              >
+                {isIt ? 'Entrata' : 'Ingreso'}
+              </button>
+            </div>
+          ) : (
+            <h3>
+              {editingFixed
                 ? isIt
-                  ? 'Nuova entrata'
-                  : 'Añadir ingreso'
+                  ? 'Modifica automatico [R]'
+                  : 'Editar automático [R]'
                 : isIt
-                  ? 'Nuova spesa'
-                  : 'Añadir gasto'}
-          </h2>
+                  ? 'Modifica movimento'
+                  : 'Editar movimiento'}
+            </h3>
+          )}
           <button type="button" className="icon-close" onClick={onClose} aria-label="Cerrar">
-            <X size={20} />
+            <X size={19} />
           </button>
         </div>
 
-        <label>
-          {isIt ? 'Importo (€)' : 'Importe (€)'}
-          <div className="amount-input">
-            <Euro size={19} />
-            <input
-              value={amount}
-              onChange={e => {
-                setAmount(e.target.value)
-                setDuplicateWarning(null)
-              }}
-              inputMode="decimal"
-              placeholder="0,00"
-              autoFocus
-              required
-            />
+        {/* Big Fintech Amount Display */}
+        <div className="big-amount-box">
+          <span className="currency-symbol">€</span>
+          <input
+            value={amount}
+            onChange={e => {
+              setAmount(e.target.value)
+              setDuplicateWarning(null)
+            }}
+            inputMode="decimal"
+            placeholder="0,00"
+            autoFocus
+            required
+          />
+        </div>
+
+        {/* One-off vs Automatic Every Month Toggle */}
+        {!editingTx && (
+          <div className="repeat-toggle-card">
+            <div className="repeat-toggle-row">
+              <div className="repeat-label">
+                <Repeat size={16} />
+                <div>
+                  <b>
+                    {isIt
+                      ? 'Ripeti automaticamente ogni mese [R]'
+                      : 'Repetir automáticamente cada mes [R]'}
+                  </b>
+                  <small>
+                    {mode === 'expense'
+                      ? isIt
+                        ? 'Ideale per Mutuo, Affitto, Luce, Fibra, Abbonamenti'
+                        : 'Ideal para Mutuo / Hipoteca, Alquiler, Fibra, Suscripciones'
+                      : isIt
+                        ? 'Ideale per Stipendio mensile fisso'
+                        : 'Ideal para Nómina / Stipendio de todos los meses'}
+                  </small>
+                </div>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={isRecurring}
+                className={isRecurring ? 'ios-switch on' : 'ios-switch'}
+                onClick={() => !editingFixed && setIsRecurring(v => !v)}
+              >
+                <span />
+              </button>
+            </div>
+
+            {isRecurring && (
+              <div className="repeat-extra">
+                <div className="two-col">
+                  <label>
+                    {isIt ? 'Frequenza' : 'Frecuencia'}
+                    <select
+                      value={frequency}
+                      onChange={e => setFrequency(e.target.value as Frequency)}
+                    >
+                      {(['monthly', 'quarterly', 'yearly'] as Frequency[]).map(f => (
+                        <option key={f} value={f}>
+                          {getFrequencyLabel(f, lang)}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    {isIt ? 'Giorno del mese (1-31)' : 'Día del mes (1-31)'}
+                    <input
+                      type="number"
+                      min={1}
+                      max={31}
+                      value={paymentDay}
+                      onChange={e => setPaymentDay(e.target.value)}
+                      required
+                    />
+                  </label>
+                </div>
+                {frequency !== 'monthly' && (
+                  <label>
+                    {isIt ? 'Mese di scadenza (1-12)' : 'Mes en que se cobra (1-12)'}
+                    <input
+                      type="number"
+                      min={1}
+                      max={12}
+                      value={dueMonth}
+                      onChange={e => setDueMonth(e.target.value)}
+                      required
+                    />
+                  </label>
+                )}
+              </div>
+            )}
           </div>
-        </label>
+        )}
 
         <label>
-          {isIt ? 'Descrizione' : 'Concepto'}
+          {isIt ? 'Concetto / Nome' : 'Concepto / Nombre'}
           <input
             value={description}
             onChange={e => setDescription(e.target.value)}
             placeholder={
-              mode === 'income'
-                ? isIt
-                  ? 'Es. Stipendio mensile'
-                  : 'Ej. Nómina mensual'
-                : isIt
-                  ? 'Es. Spesa supermercato'
-                  : 'Ej. Compra semanal supermercado'
+              isRecurring
+                ? mode === 'expense'
+                  ? isIt
+                    ? 'Es. Mutuo casa, Netflix...'
+                    : 'Ej. Mutuo casa, Hipoteca, Fibra...'
+                  : isIt
+                    ? 'Es. Stipendio mensile'
+                    : 'Ej. Nómina mensual'
+                : mode === 'expense'
+                  ? isIt
+                    ? 'Es. Spesa supermercato'
+                    : 'Ej. Compra supermercado'
+                  : isIt
+                    ? 'Es. Rimborso / Extra'
+                    : 'Ej. Ingreso extra'
             }
           />
         </label>
 
-        {mode === 'income' ? (
+        {/* Visual Emoji Category Grid */}
+        <div className="cat-picker-wrap">
+          <span className="field-caption">{isIt ? 'Categoria' : 'Categoría'}</span>
+          <div className="cat-chip-grid">
+            {mode === 'income'
+              ? INCOME_TYPES.map(t => {
+                  const vis = getCategoryVisual(t)
+                  const selected = incomeType === t
+                  return (
+                    <button
+                      type="button"
+                      key={t}
+                      className={selected ? 'cat-chip selected' : 'cat-chip'}
+                      onClick={() => setIncomeType(t)}
+                    >
+                      <span>{vis.emoji}</span>
+                      <span>{getIncomeTypeLabel(t, lang)}</span>
+                    </button>
+                  )
+                })
+              : isRecurring
+                ? FIXED_CATEGORIES.map(c => {
+                    const vis = getCategoryVisual(c)
+                    const selected = fixedCategory === c
+                    return (
+                      <button
+                        type="button"
+                        key={c}
+                        className={selected ? 'cat-chip selected' : 'cat-chip'}
+                        onClick={() => setFixedCategory(c)}
+                      >
+                        <span>{vis.emoji}</span>
+                        <span>{getFixedCategoryLabel(c, lang)}</span>
+                      </button>
+                    )
+                  })
+                : VARIABLE_CATEGORIES.map(c => {
+                    const vis = getCategoryVisual(c)
+                    const selected = varCategory === c
+                    return (
+                      <button
+                        type="button"
+                        key={c}
+                        className={selected ? 'cat-chip selected' : 'cat-chip'}
+                        onClick={() => setVarCategory(c)}
+                      >
+                        <span>{vis.emoji}</span>
+                        <span>{getCategoryLabel(c, lang)}</span>
+                      </button>
+                    )
+                  })}
+          </div>
+        </div>
+
+        {!isRecurring && (
           <div className="two-col">
             <label>
-              {isIt ? 'Tipo di entrata' : 'Tipo de ingreso'}
-              <select value={incomeType} onChange={e => setIncomeType(e.target.value as IncomeType)}>
-                {INCOME_TYPES.map(t => (
-                  <option key={t} value={t}>
-                    {getIncomeTypeLabel(t, lang)}
-                  </option>
-                ))}
-              </select>
+              {isIt ? 'Data' : 'Fecha'}
+              <input type="date" value={date} onChange={e => setDate(e.target.value)} required />
             </label>
-            <label>
-              {isIt ? 'Stato' : 'Estado'}
-              <select
-                value={status}
-                onChange={e => setStatus(e.target.value as TransactionStatus)}
-              >
-                <option value="completed">{isIt ? 'Ricevuto' : 'Recibido'}</option>
-                <option value="expected">{isIt ? 'Previsto (non ancora incassato)' : 'Esperado (pendiente)'}</option>
-              </select>
-            </label>
+            {mode === 'income' ? (
+              <label>
+                {isIt ? 'Stato' : 'Estado'}
+                <select
+                  value={status}
+                  onChange={e => setStatus(e.target.value as TransactionStatus)}
+                >
+                  <option value="completed">{isIt ? 'Già incassato' : 'Ya cobrado'}</option>
+                  <option value="expected">{isIt ? 'Previsto' : 'Previsto'}</option>
+                </select>
+              </label>
+            ) : (
+              <label>
+                {isIt ? 'Nota rapida' : 'Nota opcional'}
+                <input value={notes} onChange={e => setNotes(e.target.value)} placeholder="..." />
+              </label>
+            )}
           </div>
-        ) : (
-          <label>
-            {isIt ? 'Categoria' : 'Categoría'}
-            <select value={category} onChange={e => setCategory(e.target.value)}>
-              {VARIABLE_CATEGORIES.map(c => (
-                <option key={c} value={c}>
-                  {getCategoryLabel(c, lang)}
-                </option>
-              ))}
-            </select>
-          </label>
         )}
-
-        <div className="two-col">
-          <label>
-            {isIt ? 'Data' : 'Fecha'}
-            <input type="date" value={date} onChange={e => setDate(e.target.value)} required />
-          </label>
-          <label>
-            {isIt ? 'Note (opzionale)' : 'Notas (opcional)'}
-            <input value={notes} onChange={e => setNotes(e.target.value)} placeholder="..." />
-          </label>
-        </div>
 
         {duplicateWarning && (
           <div className="alert-box warning">
             <AlertTriangle size={18} />
             <div>
-              <strong>{isIt ? 'Possibile duplicato rilevato' : 'Posible duplicado detectado'}</strong>
+              <strong>{isIt ? 'Possibile duplicato' : 'Posible duplicado'}</strong>
               <p>
                 {isIt
                   ? `Esiste già "${duplicateWarning.description}" (${formatMoney(duplicateWarning.amountCents, lang)}) il ${duplicateWarning.date}.`
                   : `Ya existe "${duplicateWarning.description}" (${formatMoney(duplicateWarning.amountCents, lang)}) el ${duplicateWarning.date}.`}
               </p>
-              <button
-                type="button"
-                className="btn-inline"
-                onClick={() => void save(true)}
-              >
-                {isIt ? 'Salva comunque' : 'Guardar de todos modos'}
+              <button type="button" className="btn-inline" onClick={() => void handleSave(true)}>
+                {isIt ? 'Salva comunque' : 'Guardar igualmente'}
               </button>
             </div>
           </div>
         )}
 
-        <button className="primary full" type="submit">
-          {isIt ? 'Salva' : 'Guardar'}
-        </button>
-      </form>
-    </div>
-  )
-}
-
-interface FixedExpenseModalProps {
-  lang: Language
-  editing?: FixedExpense | null
-  defaultDate: string
-  onClose: () => void
-  onSaved: (msg: string) => void
-}
-
-export function FixedExpenseModal({
-  lang,
-  editing,
-  defaultDate,
-  onClose,
-  onSaved
-}: FixedExpenseModalProps) {
-  const isIt = lang === 'it'
-  const [name, setName] = useState(editing?.name ?? '')
-  const [amount, setAmount] = useState(editing ? centsToInput(editing.amountCents) : '')
-  const [category, setCategory] = useState<FixedCategory>(editing?.category ?? 'rent_mortgage')
-  const [frequency, setFrequency] = useState<Frequency>(editing?.frequency ?? 'monthly')
-  const [paymentDay, setPaymentDay] = useState(String(editing?.paymentDay ?? 1))
-  const [dueMonth, setDueMonth] = useState(
-    String(editing?.dueMonth ?? (Number(defaultDate.slice(5, 7)) || 1))
-  )
-  const [startDate, setStartDate] = useState(editing?.startDate ?? defaultDate)
-  const [notes, setNotes] = useState(editing?.notes ?? '')
-
-  async function submit(e: React.FormEvent) {
-    e.preventDefault()
-    const cents = parseAmountToCents(amount)
-    if (cents <= 0) return
-
-    const record: FixedExpense = {
-      ...(editing ? { id: editing.id } : {}),
-      name: name.trim() || getFixedCategoryLabel(category, lang),
-      category,
-      amountCents: cents,
-      frequency,
-      paymentDay: Math.min(31, Math.max(1, Number(paymentDay) || 1)),
-      dueMonth: frequency !== 'monthly' ? Math.min(12, Math.max(1, Number(dueMonth) || 1)) : undefined,
-      active: editing?.active ?? true,
-      startDate,
-      notes: notes.trim() || undefined,
-      createdAt: editing?.createdAt ?? Date.now()
-    }
-
-    if (editing?.id != null) {
-      await db.fixedExpenses.put(record)
-      onSaved(isIt ? 'Spesa fissa aggiornata' : 'Gasto fijo actualizado')
-    } else {
-      await db.fixedExpenses.add(record)
-      onSaved(isIt ? 'Spesa fissa aggiunta' : 'Gasto fijo registrado')
-    }
-    onClose()
-  }
-
-  return (
-    <div className="overlay" role="dialog" aria-modal="true" onClick={e => e.target === e.currentTarget && onClose()}>
-      <form className="modal" onSubmit={submit}>
-        <div className="modal-head">
-          <h2>
-            {editing
-              ? isIt
-                ? 'Modifica spesa fissa'
-                : 'Editar gasto fijo'
-              : isIt
-                ? 'Aggiungi spesa fissa'
-                : 'Añadir gasto fijo'}
-          </h2>
-          <button type="button" className="icon-close" onClick={onClose} aria-label="Cerrar">
-            <X size={20} />
-          </button>
-        </div>
-
-        <label>
-          {isIt ? 'Importo per periodo (€)' : 'Importe por recibo (€)'}
-          <div className="amount-input">
-            <Euro size={19} />
-            <input
-              value={amount}
-              onChange={e => setAmount(e.target.value)}
-              inputMode="decimal"
-              placeholder="0,00"
-              autoFocus
-              required
-            />
-          </div>
-        </label>
-
-        <label>
-          {isIt ? 'Nome del contratto / bolletta' : 'Nombre del recibo / compromiso'}
-          <input
-            value={name}
-            onChange={e => setName(e.target.value)}
-            placeholder={isIt ? 'Es. Affitto, Luce, Assicurazione' : 'Ej. Hipoteca, Luz, Seguro hogar'}
-            required
-          />
-        </label>
-
-        <div className="two-col">
-          <label>
-            {isIt ? 'Categoria' : 'Categoría'}
-            <select value={category} onChange={e => setCategory(e.target.value as FixedCategory)}>
-              {FIXED_CATEGORIES.map(c => (
-                <option key={c} value={c}>
-                  {getFixedCategoryLabel(c, lang)}
-                </option>
-              ))}
-            </select>
-          </label>
-
-          <label>
-            {isIt ? 'Frequenza' : 'Frecuencia'}
-            <select value={frequency} onChange={e => setFrequency(e.target.value as Frequency)}>
-              {(['monthly', 'quarterly', 'yearly'] as Frequency[]).map(f => (
-                <option key={f} value={f}>
-                  {getFrequencyLabel(f, lang)}
-                </option>
-              ))}
-            </select>
-          </label>
-        </div>
-
-        <div className="two-col">
-          <label>
-            {isIt ? 'Giorno di addebito (1-31)' : 'Día de cobro (1-31)'}
-            <input
-              type="number"
-              min={1}
-              max={31}
-              value={paymentDay}
-              onChange={e => setPaymentDay(e.target.value)}
-              required
-            />
-          </label>
-
-          {frequency !== 'monthly' ? (
-            <label>
-              {isIt ? 'Mese di scadenza (1-12)' : 'Mes de cobro (1-12)'}
-              <input
-                type="number"
-                min={1}
-                max={12}
-                value={dueMonth}
-                onChange={e => setDueMonth(e.target.value)}
-                required
-              />
-            </label>
-          ) : (
-            <label>
-              {isIt ? 'Data inizio' : 'Fecha inicio'}
-              <input
-                type="date"
-                value={startDate}
-                onChange={e => setStartDate(e.target.value)}
-                required
-              />
-            </label>
-          )}
-        </div>
-
-        <label>
-          {isIt ? 'Note' : 'Notas'}
-          <input value={notes} onChange={e => setNotes(e.target.value)} placeholder="..." />
-        </label>
-
-        <button className="primary full" type="submit">
-          {isIt ? 'Salva' : 'Guardar'}
+        <button className="primary-glow full" type="submit">
+          {isRecurring
+            ? isIt
+              ? 'Salva regola automatica [R]'
+              : 'Guardar como automático cada mes [R]'
+            : isIt
+              ? 'Salva movimento'
+              : 'Guardar movimiento'}
         </button>
       </form>
     </div>

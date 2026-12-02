@@ -1,21 +1,29 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import {
   Calendar,
   CheckCircle2,
-  Clock,
+  ChevronLeft,
+  ChevronRight,
+  PauseCircle,
   Pencil,
   Plus,
-  ReceiptText,
+  Repeat,
   Search,
-  Trash2,
-  TrendingUp
+  Trash2
 } from 'lucide-react'
 import { db } from '../db/database'
-import type { FixedObligationsSummary } from '../engine/financeEngine'
+import {
+  buildUnifiedMovementFeed,
+  monthlyEquivalent,
+  type FixedObligationsSummary,
+  type UnifiedMovementItem
+} from '../engine/financeEngine'
 import { formatMoney } from '../engine/money'
 import {
+  formatMonthLabel,
+  formatShortDate,
   getCategoryLabel,
-  getFixedCategoryLabel,
+  getCategoryVisual,
   getFrequencyLabel,
   tr
 } from '../i18n/translations'
@@ -24,11 +32,13 @@ import type { FixedExpense, Language, Transaction } from '../types/models'
 interface FinanceTabProps {
   lang: Language
   yearMonth: string
+  onChangeMonth: (delta: number) => void
   transactions: Transaction[]
+  fixedExpenses: FixedExpense[]
   fixedObligations: FixedObligationsSummary
   onAddExpense: () => void
   onAddIncome: () => void
-  onAddFixed: () => void
+  onAddRecurring: () => void
   onEditTransaction: (tx: Transaction) => void
   onEditFixed: (fe: FixedExpense) => void
   onToast: (msg: string) => void
@@ -37,92 +47,133 @@ interface FinanceTabProps {
 export function FinanceTab({
   lang,
   yearMonth,
+  onChangeMonth,
   transactions,
+  fixedExpenses,
   fixedObligations,
   onAddExpense,
   onAddIncome,
-  onAddFixed,
+  onAddRecurring,
   onEditTransaction,
   onEditFixed,
   onToast
 }: FinanceTabProps) {
   const isIt = lang === 'it'
-  const [subTab, setSubTab] = useState<'movements' | 'fixed'>('movements')
-  const [filterType, setFilterType] = useState<'all' | 'income' | 'expense'>('all')
+  const [subTab, setSubTab] = useState<'feed' | 'recurring'>('feed')
+  const [filterType, setFilterType] = useState<'all' | 'expense' | 'income' | 'recurring'>('all')
   const [query, setQuery] = useState('')
 
-  const monthTxs = transactions
-    .filter(t => t.date.startsWith(yearMonth))
-    .filter(t => (filterType === 'all' ? true : t.type === filterType))
-    .filter(t => {
-      if (!query.trim()) return true
-      const q = query.trim().toLowerCase()
-      return (
-        t.description.toLowerCase().includes(q) ||
-        getCategoryLabel(t.category, lang).toLowerCase().includes(q) ||
-        (t.notes?.toLowerCase().includes(q) ?? false)
-      )
-    })
-    .sort((a, b) => b.date.localeCompare(a.date) || (b.createdAt ?? 0) - (a.createdAt ?? 0))
+  const fullFeed = useMemo(
+    () => buildUnifiedMovementFeed({ yearMonth, transactions, fixedExpenses }),
+    [yearMonth, transactions, fixedExpenses]
+  )
 
-  async function deleteTx(tx: Transaction) {
+  const filteredFeed = useMemo(() => {
+    return fullFeed
+      .filter(item => {
+        if (filterType === 'expense') return item.type === 'expense'
+        if (filterType === 'income') return item.type === 'income'
+        if (filterType === 'recurring') return item.source === 'recurring'
+        return true
+      })
+      .filter(item => {
+        if (!query.trim()) return true
+        const q = query.trim().toLowerCase()
+        return (
+          item.description.toLowerCase().includes(q) ||
+          getCategoryLabel(item.category, lang).toLowerCase().includes(q)
+        )
+      })
+  }, [fullFeed, filterType, query, lang])
+
+  // Group movements by date (Revolut / Copilot Money style)
+  const groupedByDate = useMemo(() => {
+    const groups = new Map<string, UnifiedMovementItem[]>()
+    for (const item of filteredFeed) {
+      const arr = groups.get(item.date) ?? []
+      arr.push(item)
+      groups.set(item.date, arr)
+    }
+    return Array.from(groups.entries())
+  }, [filteredFeed])
+
+  async function deleteManualTx(tx: Transaction) {
     if (tx.id == null) return
     await db.transactions.delete(tx.id)
     onToast(isIt ? 'Movimento eliminato' : 'Movimiento eliminado')
   }
 
-  async function markIncomeReceived(tx: Transaction) {
+  async function skipRecurringThisMonth(rule: FixedExpense) {
+    if (rule.id == null) return
+    const nextSkipped = Array.from(new Set([...(rule.skippedMonths ?? []), yearMonth]))
+    await db.fixedExpenses.update(rule.id, { skippedMonths: nextSkipped })
+    onToast(
+      isIt
+        ? `Saltato solo per ${yearMonth} (resta attivo gli altri mesi)`
+        : `Omitido solo en ${yearMonth} (sigue activo los demás meses)`
+    )
+  }
+
+  async function markManualIncomeReceived(tx: Transaction) {
     if (tx.id == null) return
     await db.transactions.update(tx.id, { status: 'completed' })
-    onToast(isIt ? 'Entrata segnata come ricevuta' : 'Ingreso marcado como recibido')
+    onToast(isIt ? 'Entrata segnata come incassata' : 'Ingreso marcado como cobrado')
   }
 
-  async function markFixedAsPaid(item: FixedObligationsSummary['items'][number]) {
-    if (item.isPaid || item.expense.id == null) return
-    await db.transactions.add({
-      type: 'expense',
-      amountCents: item.dueAmountCents || item.expense.amountCents,
-      description: item.expense.name,
-      category: item.expense.category,
-      date: item.paymentDate,
-      status: 'completed',
-      fixedExpenseId: item.expense.id,
-      createdAt: Date.now()
-    })
-    onToast(isIt ? 'Spesa fissa registrata come pagata' : 'Recibo fijo marcado como pagado')
-  }
-
-  async function deleteFixed(fe: FixedExpense) {
+  async function deleteFixedRule(fe: FixedExpense) {
     if (fe.id == null) return
     await db.fixedExpenses.delete(fe.id)
-    onToast(isIt ? 'Spesa fissa eliminata' : 'Gasto fijo eliminado')
+    onToast(isIt ? 'Regola automatica eliminata' : 'Regla automática eliminada')
   }
+
+  const activeRecurringExpenses = fixedExpenses.filter(
+    f => f.active && (f.kind ?? 'expense') === 'expense'
+  )
+  const activeRecurringIncomes = fixedExpenses.filter(f => f.active && f.kind === 'income')
+  const monthlyRecurringTotal = activeRecurringExpenses.reduce(
+    (s, f) => s + monthlyEquivalent(f.amountCents, f.frequency),
+    0
+  )
 
   return (
     <div className="stack">
-      <div className="segmented">
-        <button
-          className={subTab === 'movements' ? 'active' : ''}
-          onClick={() => setSubTab('movements')}
-        >
-          {isIt ? 'Movimenti del mese' : 'Movimientos del mes'}
+      {/* Month selector right at top of Movimientos */}
+      <div className="month-bar">
+        <button className="icon-pill" onClick={() => onChangeMonth(-1)} aria-label="Mes anterior">
+          <ChevronLeft size={18} />
         </button>
-        <button
-          className={subTab === 'fixed' ? 'active' : ''}
-          onClick={() => setSubTab('fixed')}
-        >
-          {isIt ? 'Spese fisse e bollette' : 'Gastos fijos y recibos'}
+        <strong>{formatMonthLabel(yearMonth, lang)}</strong>
+        <button className="icon-pill" onClick={() => onChangeMonth(1)} aria-label="Mes siguiente">
+          <ChevronRight size={18} />
         </button>
       </div>
 
-      {subTab === 'movements' && (
+      <div className="segmented">
+        <button className={subTab === 'feed' ? 'active' : ''} onClick={() => setSubTab('feed')}>
+          {isIt ? `Tutti i movimenti (${fullFeed.length})` : `Lista de movimientos (${fullFeed.length})`}
+        </button>
+        <button
+          className={subTab === 'recurring' ? 'active' : ''}
+          onClick={() => setSubTab('recurring')}
+        >
+          <Repeat size={13} />{' '}
+          {isIt
+            ? `Fissi & Automatici [R] (${fixedExpenses.length})`
+            : `Fijos / Mutuo [R] (${fixedExpenses.length})`}
+        </button>
+      </div>
+
+      {subTab === 'feed' && (
         <>
-          <div className="two-col">
-            <button className="primary full" onClick={onAddExpense}>
-              <Plus size={17} /> {tr(lang, 'quickExpense')}
+          <div className="three-col">
+            <button className="primary-sm full" onClick={onAddExpense}>
+              <Plus size={15} /> {tr(lang, 'quickExpense')}
             </button>
-            <button className="secondary full" onClick={onAddIncome}>
-              <Plus size={17} /> {tr(lang, 'quickIncome')}
+            <button className="secondary-sm full" onClick={onAddIncome}>
+              <Plus size={15} /> {tr(lang, 'quickIncome')}
+            </button>
+            <button className="secondary-sm full" onClick={onAddRecurring}>
+              <Repeat size={14} /> {isIt ? 'Fisso [R]' : 'Fijo [R]'}
             </button>
           </div>
 
@@ -132,182 +183,285 @@ export function FinanceTab({
               <input
                 value={query}
                 onChange={e => setQuery(e.target.value)}
-                placeholder={isIt ? 'Cerca movimento...' : 'Buscar concepto o categoría...'}
+                placeholder={
+                  isIt ? 'Cerca mutuo, spesa, stipendio...' : 'Buscar mutuo, compra, nómina...'
+                }
               />
             </div>
             <div className="chip-row">
-              {(['all', 'expense', 'income'] as const).map(f => (
+              {(
+                [
+                  ['all', isIt ? 'Tutti' : 'Todos'],
+                  ['expense', isIt ? 'Spese' : 'Gastos'],
+                  ['income', isIt ? 'Entrate' : 'Ingresos'],
+                  ['recurring', isIt ? 'Solo [R] Auto' : 'Solo [R] Automáticos']
+                ] as const
+              ).map(([key, label]) => (
                 <button
-                  key={f}
-                  className={filterType === f ? 'chip active' : 'chip'}
-                  onClick={() => setFilterType(f)}
+                  key={key}
+                  className={filterType === key ? 'chip active' : 'chip'}
+                  onClick={() => setFilterType(key)}
                 >
-                  {f === 'all'
-                    ? isIt
-                      ? 'Tutti'
-                      : 'Todos'
-                    : f === 'expense'
-                      ? isIt
-                        ? 'Spese'
-                        : 'Gastos'
-                      : isIt
-                        ? 'Entrate'
-                        : 'Ingresos'}
+                  {label}
                 </button>
               ))}
             </div>
           </div>
 
-          <section className="list-stack">
-            {monthTxs.map(tx => (
-              <article className="tx-card" key={tx.id}>
-                <span className={`tx-icon ${tx.type}`}>
-                  {tx.type === 'income' ? <TrendingUp size={18} /> : <ReceiptText size={18} />}
+          {groupedByDate.map(([dateStr, items]) => (
+            <div className="date-group" key={dateStr}>
+              <div className="date-group-header">
+                <span>{formatShortDate(dateStr, lang)}</span>
+                <span>
+                  {formatMoney(
+                    items.reduce(
+                      (acc, i) => acc + (i.type === 'income' ? i.amountCents : -i.amountCents),
+                      0
+                    ),
+                    lang
+                  )}
                 </span>
-                <div className="tx-main">
-                  <b>{tx.description}</b>
-                  <small>
-                    {getCategoryLabel(tx.category, lang)} · {tx.date}
-                    {tx.status === 'expected' && (
-                      <span className="status-tag expected"> · {tr(lang, 'expected')}</span>
-                    )}
-                    {tx.fixedExpenseId != null && (
-                      <span className="status-tag fixed"> · {isIt ? 'Fisso' : 'Fijo'}</span>
-                    )}
-                  </small>
-                </div>
-                <div className="tx-right">
-                  <strong className={tx.type === 'income' ? 'positive' : ''}>
-                    {tx.type === 'income' ? '+' : '-'}
-                    {formatMoney(tx.amountCents, lang)}
-                  </strong>
-                  <div className="row-actions">
-                    {tx.type === 'income' && tx.status === 'expected' && (
-                      <button
-                        className="mini-btn success"
-                        onClick={() => void markIncomeReceived(tx)}
-                        title={tr(lang, 'markReceived')}
-                      >
-                        <CheckCircle2 size={14} />
-                      </button>
-                    )}
-                    <button
-                      className="mini-btn"
-                      onClick={() => onEditTransaction(tx)}
-                      aria-label={tr(lang, 'edit')}
-                    >
-                      <Pencil size={14} />
-                    </button>
-                    <button
-                      className="mini-btn danger"
-                      onClick={() => void deleteTx(tx)}
-                      aria-label={tr(lang, 'delete')}
-                    >
-                      <Trash2 size={14} />
-                    </button>
-                  </div>
-                </div>
-              </article>
-            ))}
+              </div>
 
-            {monthTxs.length === 0 && <div className="empty">{tr(lang, 'noDataYet')}</div>}
-          </section>
+              <div className="list-stack">
+                {items.map(item => {
+                  const vis = getCategoryVisual(item.category)
+                  return (
+                    <article className="tx-card" key={item.uid}>
+                      <span
+                        className="emoji-avatar"
+                        style={{ background: vis.bg, color: vis.color }}
+                      >
+                        {vis.emoji}
+                      </span>
+                      <div className="tx-main">
+                        <b>
+                          {item.description}
+                          {item.source === 'recurring' && (
+                            <span className="r-badge" title="Automático recurrente">
+                              R
+                            </span>
+                          )}
+                        </b>
+                        <small>
+                          {getCategoryLabel(item.category, lang)}
+                          {item.state === 'auto_settled' && (
+                            <span className="status-tag fixed">
+                              {' '}
+                              · {isIt ? 'Auto mensile' : 'Automático'}
+                            </span>
+                          )}
+                          {item.state === 'scheduled' && (
+                            <span className="status-tag expected">
+                              {' '}
+                              · {isIt ? 'Programmato' : 'Programado'}
+                            </span>
+                          )}
+                        </small>
+                      </div>
+                      <div className="tx-right">
+                        <strong className={item.type === 'income' ? 'positive' : ''}>
+                          {item.type === 'income' ? '+' : '-'}
+                          {formatMoney(item.amountCents, lang)}
+                        </strong>
+                        <div className="row-actions">
+                          {item.transaction &&
+                            item.type === 'income' &&
+                            item.state === 'scheduled' && (
+                              <button
+                                className="mini-btn success"
+                                onClick={() => void markManualIncomeReceived(item.transaction!)}
+                                title={tr(lang, 'markReceived')}
+                              >
+                                <CheckCircle2 size={13} />
+                              </button>
+                            )}
+                          {item.transaction ? (
+                            <>
+                              <button
+                                className="mini-btn"
+                                onClick={() => onEditTransaction(item.transaction!)}
+                                aria-label="Editar"
+                              >
+                                <Pencil size={13} />
+                              </button>
+                              <button
+                                className="mini-btn danger"
+                                onClick={() => void deleteManualTx(item.transaction!)}
+                                aria-label="Eliminar"
+                              >
+                                <Trash2 size={13} />
+                              </button>
+                            </>
+                          ) : item.recurringRule ? (
+                            <>
+                              <button
+                                className="mini-btn"
+                                onClick={() => onEditFixed(item.recurringRule!)}
+                                title={isIt ? 'Modifica regola mensile' : 'Editar regla mensual'}
+                              >
+                                <Pencil size={13} />
+                              </button>
+                              <button
+                                className="mini-btn"
+                                onClick={() => void skipRecurringThisMonth(item.recurringRule!)}
+                                title={isIt ? 'Salta solo questo mese' : 'Omitir solo este mes'}
+                              >
+                                <PauseCircle size={13} />
+                              </button>
+                            </>
+                          ) : null}
+                        </div>
+                      </div>
+                    </article>
+                  )
+                })}
+              </div>
+            </div>
+          ))}
+
+          {groupedByDate.length === 0 && <div className="empty">{tr(lang, 'noDataYet')}</div>}
         </>
       )}
 
-      {subTab === 'fixed' && (
+      {subTab === 'recurring' && (
         <>
           <div className="summary-strip">
             <div>
+              <span>{isIt ? 'Totale fisso/mese' : 'Fijos / mes'}</span>
+              <strong>{formatMoney(monthlyRecurringTotal, lang)}</strong>
+            </div>
+            <div>
               <span>{tr(lang, 'fixedPaid')}</span>
-              <strong className="positive">{formatMoney(fixedObligations.paidFixedCents, lang)}</strong>
+              <strong className="positive">
+                {formatMoney(fixedObligations.paidFixedCents, lang)}
+              </strong>
             </div>
             <div>
               <span>{tr(lang, 'fixedUpcoming')}</span>
               <strong>{formatMoney(fixedObligations.upcomingFixedCents, lang)}</strong>
             </div>
-            <div>
-              <span>{tr(lang, 'nonMonthlyReserve')}</span>
-              <strong>{formatMoney(fixedObligations.nonMonthlyReserveCents, lang)}</strong>
-            </div>
           </div>
 
-          <button className="primary full" onClick={onAddFixed}>
-            <Plus size={17} /> {isIt ? 'Nuova spesa fissa' : 'Añadir gasto fijo o suscripción'}
-          </button>
-
-          <section className="list-stack">
-            {fixedObligations.items.map(item => (
-              <article className="tx-card" key={item.expense.id}>
-                <span className={`tx-icon ${item.isPaid ? 'income' : 'fixed'}`}>
-                  {item.isPaid ? <CheckCircle2 size={18} /> : <Clock size={18} />}
-                </span>
-                <div className="tx-main">
-                  <b>{item.expense.name}</b>
-                  <small>
-                    {getFixedCategoryLabel(item.expense.category, lang)} ·{' '}
-                    {getFrequencyLabel(item.expense.frequency, lang)} ·{' '}
-                    <Calendar size={11} /> {isIt ? 'Giorno' : 'Día'} {item.expense.paymentDay}
-                  </small>
-                  <small>
-                    {item.expense.frequency !== 'monthly'
-                      ? `${isIt ? 'Equiv. mensile:' : 'Equiv. mensual:'} ${formatMoney(item.monthlyEquivalentCents, lang)} · ${
-                          item.dueThisMonth
-                            ? isIt
-                              ? 'Scade questo mese'
-                              : 'Vence este mes'
-                            : isIt
-                              ? 'Riserva accantonata'
-                              : 'Reserva prorrateada'
-                        }`
-                      : item.isPaid
-                        ? isIt
-                          ? 'Già pagato questo mese (non duplicato)'
-                          : 'Pagado este mes (sin duplicar)'
-                        : isIt
-                          ? 'In attesa di addebito'
-                          : 'Pendiente de cobro'}
-                  </small>
-                </div>
-                <div className="tx-right">
-                  <strong>{formatMoney(item.expense.amountCents, lang)}</strong>
-                  <div className="row-actions">
-                    {item.dueThisMonth && !item.isPaid && (
-                      <button
-                        className="mini-btn success"
-                        onClick={() => void markFixedAsPaid(item)}
-                        title={tr(lang, 'markPaid')}
-                      >
-                        <CheckCircle2 size={14} />
-                      </button>
-                    )}
-                    <button
-                      className="mini-btn"
-                      onClick={() => onEditFixed(item.expense)}
-                      aria-label={tr(lang, 'edit')}
-                    >
-                      <Pencil size={14} />
-                    </button>
-                    <button
-                      className="mini-btn danger"
-                      onClick={() => void deleteFixed(item.expense)}
-                      aria-label={tr(lang, 'delete')}
-                    >
-                      <Trash2 size={14} />
-                    </button>
-                  </div>
-                </div>
-              </article>
-            ))}
-
-            {fixedObligations.items.length === 0 && (
-              <div className="empty">
+          <div className="smart-banner">
+            <div>
+              <b>
+                <Repeat size={15} />{' '}
                 {isIt
-                  ? 'Nessuna spesa fissa registrata. Aggiungi affitto, bollette, assicurazioni o abbonamenti.'
-                  : 'No hay gastos fijos registrados. Añade alquiler/hipoteca, suministros, seguros o suscripciones.'}
+                  ? 'Configura una sola volta, vale per tutti i mesi'
+                  : 'Configúralo una sola vez: se repite solo cada mes'}
+              </b>
+              <small>
+                {isIt
+                  ? 'Mutuo, affitto, stipendio e abbonamenti appaiono da soli ogni mese senza riscriverli.'
+                  : 'Tu Mutuo/Hipoteca, Nómina, Luz o Internet se aplican solos cada mes sin volver a meterlos.'}
+              </small>
+            </div>
+            <button className="primary-sm" onClick={onAddRecurring}>
+              <Plus size={14} /> {isIt ? 'Nuovo' : 'Añadir'}
+            </button>
+          </div>
+
+          {activeRecurringIncomes.length > 0 && (
+            <div className="date-group">
+              <div className="date-group-header">
+                <span>{isIt ? 'ENTRATE AUTOMATICHE [R]' : 'INGRESOS AUTOMÁTICOS [R]'}</span>
               </div>
-            )}
-          </section>
+              <div className="list-stack">
+                {activeRecurringIncomes.map(rule => {
+                  const vis = getCategoryVisual(rule.category)
+                  return (
+                    <article className="tx-card" key={rule.id}>
+                      <span
+                        className="emoji-avatar"
+                        style={{ background: vis.bg, color: vis.color }}
+                      >
+                        {vis.emoji}
+                      </span>
+                      <div className="tx-main">
+                        <b>
+                          {rule.name} <span className="r-badge">R</span>
+                        </b>
+                        <small>
+                          {getFrequencyLabel(rule.frequency, lang)} · <Calendar size={11} />{' '}
+                          {isIt ? 'Giorno' : 'Día'} {rule.paymentDay}
+                        </small>
+                      </div>
+                      <div className="tx-right">
+                        <strong className="positive">+{formatMoney(rule.amountCents, lang)}</strong>
+                        <div className="row-actions">
+                          <button className="mini-btn" onClick={() => onEditFixed(rule)}>
+                            <Pencil size={13} />
+                          </button>
+                          <button
+                            className="mini-btn danger"
+                            onClick={() => void deleteFixedRule(rule)}
+                          >
+                            <Trash2 size={13} />
+                          </button>
+                        </div>
+                      </div>
+                    </article>
+                  )
+                })}
+              </div>
+            </div>
+          )}
+
+          <div className="date-group">
+            <div className="date-group-header">
+              <span>{isIt ? 'SPESE FISSE & MUTUO [R]' : 'GASTOS FIJOS Y MUTUO [R]'}</span>
+            </div>
+            <div className="list-stack">
+              {activeRecurringExpenses.map(rule => {
+                const vis = getCategoryVisual(rule.category)
+                const eq = monthlyEquivalent(rule.amountCents, rule.frequency)
+                return (
+                  <article className="tx-card" key={rule.id}>
+                    <span
+                      className="emoji-avatar"
+                      style={{ background: vis.bg, color: vis.color }}
+                    >
+                      {vis.emoji}
+                    </span>
+                    <div className="tx-main">
+                      <b>
+                        {rule.name} <span className="r-badge">R</span>
+                      </b>
+                      <small>
+                        {getCategoryLabel(rule.category, lang)} ·{' '}
+                        {getFrequencyLabel(rule.frequency, lang)} · <Calendar size={11} />{' '}
+                        {isIt ? 'Giorno' : 'Día'} {rule.paymentDay}
+                        {rule.frequency !== 'monthly' &&
+                          ` (${formatMoney(eq, lang)}/${isIt ? 'mese' : 'mes'})`}
+                      </small>
+                    </div>
+                    <div className="tx-right">
+                      <strong>-{formatMoney(rule.amountCents, lang)}</strong>
+                      <div className="row-actions">
+                        <button className="mini-btn" onClick={() => onEditFixed(rule)}>
+                          <Pencil size={13} />
+                        </button>
+                        <button
+                          className="mini-btn danger"
+                          onClick={() => void deleteFixedRule(rule)}
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      </div>
+                    </div>
+                  </article>
+                )
+              })}
+              {activeRecurringExpenses.length === 0 && (
+                <div className="empty">
+                  {isIt
+                    ? 'Aggiungi qui Mutuo, Affitto, Fibra o Abbonamenti una sola volta.'
+                    : 'Añade aquí tu Mutuo, Alquiler, Fibra o Seguro una sola vez.'}
+                </div>
+              )}
+            </div>
+          </div>
         </>
       )}
     </div>

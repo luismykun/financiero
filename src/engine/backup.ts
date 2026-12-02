@@ -14,7 +14,8 @@ export async function exportFullBackup(database: CasaDB = db): Promise<BackupPay
     inventory,
     maintenanceItems,
     maintenanceLogs,
-    documents
+    documents,
+    shoppingList
   ] = await Promise.all([
     database.config.toArray(),
     database.transactions.toArray(),
@@ -26,7 +27,8 @@ export async function exportFullBackup(database: CasaDB = db): Promise<BackupPay
     database.inventory.toArray(),
     database.maintenanceItems.toArray(),
     database.maintenanceLogs.toArray(),
-    database.documents.toArray()
+    database.documents.toArray(),
+    database.shoppingList.toArray()
   ])
 
   const data = {
@@ -40,7 +42,8 @@ export async function exportFullBackup(database: CasaDB = db): Promise<BackupPay
     inventory,
     maintenanceItems,
     maintenanceLogs,
-    documents
+    documents,
+    shoppingList
   }
 
   return {
@@ -58,9 +61,6 @@ export interface BackupValidationResult {
   payload?: BackupPayload
 }
 
-/**
- * Validates either CASA v2 full backups or legacy v1 transaction-only backups.
- */
 export function validateBackupPayload(raw: unknown): BackupValidationResult {
   if (!raw || typeof raw !== 'object') {
     return { valid: false, error: 'El archivo JSON no contiene un objeto válido.' }
@@ -70,7 +70,6 @@ export function validateBackupPayload(raw: unknown): BackupValidationResult {
     return { valid: false, error: 'El archivo no pertenece a CASA (falta app: "CASA").' }
   }
 
-  // Legacy v1 compatibility
   if (obj.version === 1 && Array.isArray(obj.data)) {
     const transactions: Transaction[] = (obj.data as Record<string, unknown>[]).map(item => ({
       type: item.type === 'income' ? 'income' : 'expense',
@@ -100,7 +99,8 @@ export function validateBackupPayload(raw: unknown): BackupValidationResult {
           inventory: [],
           maintenanceItems: [],
           maintenanceLogs: [],
-          documents: []
+          documents: [],
+          shoppingList: []
         }
       }
     }
@@ -129,7 +129,6 @@ export function validateBackupPayload(raw: unknown): BackupValidationResult {
     }
   }
 
-  // Integrity check: verify transaction amounts are integer numbers
   for (const tx of d.transactions as Record<string, unknown>[]) {
     if (typeof tx.amountCents !== 'number' || !Number.isInteger(tx.amountCents) || tx.amountCents < 0) {
       return { valid: false, error: 'Se detectó un importe inválido (no entero en céntimos) en las transacciones.' }
@@ -158,7 +157,8 @@ export async function restoreFullBackup(
       database.inventory,
       database.maintenanceItems,
       database.maintenanceLogs,
-      database.documents
+      database.documents,
+      database.shoppingList
     ],
     async () => {
       if (mode === 'replace') {
@@ -173,11 +173,14 @@ export async function restoreFullBackup(
           database.inventory.clear(),
           database.maintenanceItems.clear(),
           database.maintenanceLogs.clear(),
-          database.documents.clear()
+          database.documents.clear(),
+          database.shoppingList.clear()
         ])
       }
 
       const d = payload.data
+      const shopping = d.shoppingList ?? []
+
       if (d.config?.length) {
         await database.config.bulkPut(d.config)
         count += d.config.length
@@ -200,8 +203,8 @@ export async function restoreFullBackup(
         if (d.maintenanceItems.length) await database.maintenanceItems.bulkPut(d.maintenanceItems)
         if (d.maintenanceLogs.length) await database.maintenanceLogs.bulkPut(d.maintenanceLogs)
         if (d.documents.length) await database.documents.bulkPut(d.documents)
+        if (shopping.length) await database.shoppingList.bulkPut(shopping)
       } else {
-        // Merge mode strips IDs so existing records are never overwritten
         const stripId = <T extends { id?: number }>(arr: T[]) => arr.map(({ id: _id, ...rest }) => rest)
         if (d.fixedExpenses.length) await database.fixedExpenses.bulkAdd(stripId(d.fixedExpenses))
         if (d.transactions.length) await database.transactions.bulkAdd(stripId(d.transactions))
@@ -212,6 +215,7 @@ export async function restoreFullBackup(
         if (d.maintenanceItems.length) await database.maintenanceItems.bulkAdd(stripId(d.maintenanceItems))
         if (d.maintenanceLogs.length) await database.maintenanceLogs.bulkAdd(stripId(d.maintenanceLogs))
         if (d.documents.length) await database.documents.bulkAdd(stripId(d.documents))
+        if (shopping.length) await database.shoppingList.bulkAdd(stripId(shopping))
       }
 
       count +=
@@ -223,7 +227,8 @@ export async function restoreFullBackup(
         d.inventory.length +
         d.maintenanceItems.length +
         d.maintenanceLogs.length +
-        d.documents.length
+        d.documents.length +
+        shopping.length
     }
   )
 
@@ -244,7 +249,8 @@ export async function clearAllData(database: CasaDB = db): Promise<void> {
       database.inventory,
       database.maintenanceItems,
       database.maintenanceLogs,
-      database.documents
+      database.documents,
+      database.shoppingList
     ],
     async () => {
       await Promise.all([
@@ -257,7 +263,8 @@ export async function clearAllData(database: CasaDB = db): Promise<void> {
         database.inventory.clear(),
         database.maintenanceItems.clear(),
         database.maintenanceLogs.clear(),
-        database.documents.clear()
+        database.documents.clear(),
+        database.shoppingList.clear()
       ])
       const existing = await database.config.get('default')
       await database.config.put({
@@ -268,10 +275,6 @@ export async function clearAllData(database: CasaDB = db): Promise<void> {
   )
 }
 
-/**
- * Loads isolated realistic household demo data ONLY when explicitly requested by the user.
- * Sets `config.isDemoMode = true` so the UI displays a clear banner and allows one-tap wipe.
- */
 export async function loadDemoHouseholdData(
   database: CasaDB = db,
   referenceDate = new Date()
@@ -285,86 +288,138 @@ export async function loadDemoHouseholdData(
   const existingCfg = (await database.config.get('default')) ?? DEFAULT_CONFIG
   await database.config.put({
     ...existingCfg,
-    emergencyReserveCents: 300000, // €3,000
-    monthlyReserveContributionCents: 12000, // €120
-    monthlySavingsTargetCents: 30000, // €300
+    emergencyReserveCents: 300000,
+    monthlyReserveContributionCents: 12000,
+    monthlySavingsTargetCents: 30000,
     nextIncomeDay: 1,
     rolloverDefault: true,
     isDemoMode: true
   })
 
-  const rentId = await database.fixedExpenses.add({
-    name: 'Hipoteca vivienda',
-    category: 'rent_mortgage',
-    amountCents: 72000,
-    frequency: 'monthly',
-    paymentDay: 1,
-    active: true,
-    startDate: `${prevYM}-01`,
-    createdAt: now
-  })
-  const internetId = await database.fixedExpenses.add({
-    name: 'Fibra + móvil',
-    category: 'internet',
-    amountCents: 4900,
-    frequency: 'monthly',
-    paymentDay: 5,
-    active: true,
-    startDate: `${prevYM}-01`,
-    createdAt: now
-  })
-  await database.fixedExpenses.add({
-    name: 'Electricidad hogar',
-    category: 'electricity',
-    amountCents: 8200,
-    frequency: 'monthly',
-    paymentDay: 14,
-    active: true,
-    startDate: `${prevYM}-01`,
-    createdAt: now
-  })
-  await database.fixedExpenses.add({
-    name: 'Agua municipal',
-    category: 'water',
-    amountCents: 7800,
-    frequency: 'quarterly',
-    paymentDay: 20,
-    dueMonth: Number(currYM.slice(5, 7)),
-    active: true,
-    startDate: `${prevYM}-01`,
-    createdAt: now
-  })
-  await database.fixedExpenses.add({
-    name: 'Seguro del hogar',
-    category: 'insurance',
-    amountCents: 36000,
-    frequency: 'yearly',
-    paymentDay: 10,
-    dueMonth: ((Number(currYM.slice(5, 7)) + 3) % 12) + 1,
-    active: true,
-    startDate: `${prevYM}-01`,
-    createdAt: now
-  })
+  // Recurring income & fixed expenses (Mutuo, Fibra, Luz, Agua, Seguro) — set ONCE, automatic every month!
+  await database.fixedExpenses.bulkAdd([
+    {
+      kind: 'income',
+      name: 'Stipendio / Nómina mensual',
+      category: 'salary',
+      amountCents: 245000,
+      frequency: 'monthly',
+      paymentDay: 1,
+      autoPost: true,
+      active: true,
+      startDate: '2026-01-01',
+      createdAt: now
+    },
+    {
+      kind: 'expense',
+      name: 'Mutuo casa',
+      category: 'rent_mortgage',
+      amountCents: 72000,
+      frequency: 'monthly',
+      paymentDay: 1,
+      autoPost: true,
+      active: true,
+      startDate: '2026-01-01',
+      createdAt: now
+    },
+    {
+      kind: 'expense',
+      name: 'Fibra + móvil',
+      category: 'internet',
+      amountCents: 3990,
+      frequency: 'monthly',
+      paymentDay: 5,
+      autoPost: true,
+      active: true,
+      startDate: '2026-01-01',
+      createdAt: now
+    },
+    {
+      kind: 'expense',
+      name: 'Electricidad (estimación mensual)',
+      category: 'electricity',
+      amountCents: 8200,
+      frequency: 'monthly',
+      paymentDay: 15,
+      autoPost: true,
+      active: true,
+      startDate: '2026-01-01',
+      createdAt: now
+    },
+    {
+      kind: 'expense',
+      name: 'Agua trimestral',
+      category: 'water',
+      amountCents: 7800,
+      frequency: 'quarterly',
+      paymentDay: 20,
+      dueMonth: Number(currYM.slice(5, 7)),
+      autoPost: true,
+      active: true,
+      startDate: '2026-01-01',
+      createdAt: now
+    },
+    {
+      kind: 'expense',
+      name: 'Seguro del hogar',
+      category: 'insurance',
+      amountCents: 36000,
+      frequency: 'yearly',
+      paymentDay: 10,
+      dueMonth: ((Number(currYM.slice(5, 7)) + 3) % 12) + 1,
+      autoPost: true,
+      active: true,
+      startDate: '2026-01-01',
+      createdAt: now
+    }
+  ])
 
   await database.transactions.bulkAdd([
-    // Previous month
-    { type: 'income', amountCents: 245000, description: 'Nómina mensual', category: 'salary', incomeType: 'salary', date: `${prevYM}-01`, status: 'completed', createdAt: now },
-    { type: 'expense', amountCents: 72000, description: 'Hipoteca vivienda', category: 'rent_mortgage', date: `${prevYM}-01`, status: 'completed', fixedExpenseId: rentId, createdAt: now },
-    { type: 'expense', amountCents: 4900, description: 'Fibra + móvil', category: 'internet', date: `${prevYM}-05`, status: 'completed', fixedExpenseId: internetId, createdAt: now },
-    { type: 'expense', amountCents: 31000, description: 'Supermercado mensual', category: 'supermarket', date: `${prevYM}-12`, status: 'completed', createdAt: now },
-    { type: 'expense', amountCents: 8500, description: 'Cenas y cafés', category: 'restaurants', date: `${prevYM}-18`, status: 'completed', createdAt: now },
-    { type: 'expense', amountCents: 7500, description: 'Gasolina', category: 'transport', date: `${prevYM}-20`, status: 'completed', createdAt: now },
+    // Previous month variable expenses
+    { type: 'expense', amountCents: 31000, description: 'Compra mensual supermercado', category: 'supermarket', date: `${prevYM}-12`, status: 'completed', createdAt: now },
+    { type: 'expense', amountCents: 8500, description: 'Pizzería y cafés', category: 'restaurants', date: `${prevYM}-18`, status: 'completed', createdAt: now },
+    { type: 'expense', amountCents: 7500, description: 'Gasolina coche', category: 'transport', date: `${prevYM}-20`, status: 'completed', createdAt: now },
 
-    // Current month
-    { type: 'income', amountCents: 245000, description: 'Nómina mensual', category: 'salary', incomeType: 'salary', date: `${currYM}-01`, status: 'completed', createdAt: now },
-    { type: 'income', amountCents: 22000, description: 'Trabajo freelance', category: 'additional', incomeType: 'occasional', date: `${currYM}-22`, status: 'expected', createdAt: now },
-    { type: 'expense', amountCents: 72000, description: 'Hipoteca vivienda', category: 'rent_mortgage', date: `${currYM}-01`, status: 'completed', fixedExpenseId: rentId, createdAt: now },
-    { type: 'expense', amountCents: 14200, description: 'Compra semanal supermercado', category: 'supermarket', date: `${currYM}-02`, status: 'completed', createdAt: now },
-    { type: 'expense', amountCents: 13800, description: 'Frutería y mercado', category: 'supermarket', date: `${currYM}-03`, status: 'completed', createdAt: now },
-    { type: 'expense', amountCents: 12900, description: 'Reposición despensa', category: 'supermarket', date: `${currYM}-04`, status: 'completed', createdAt: now },
-    { type: 'expense', amountCents: 6800, description: 'Cena fin de semana', category: 'restaurants', date: `${currYM}-02`, status: 'completed', createdAt: now },
-    { type: 'expense', amountCents: 5400, description: 'Comida para llevar', category: 'restaurants', date: `${currYM}-03`, status: 'completed', createdAt: now },
-    { type: 'expense', amountCents: 6200, description: 'Combustible coche', category: 'transport', date: `${currYM}-02`, status: 'completed', createdAt: now }
+    // Current month variable movements + extra expected income
+    { type: 'income', amountCents: 22000, description: 'Extra / Bonus diciembre', category: 'additional', incomeType: 'occasional', date: `${currYM}-22`, status: 'expected', createdAt: now },
+    { type: 'expense', amountCents: 14200, description: 'Penny / Supermercado semanal', category: 'supermarket', date: `${currYM}-01`, status: 'completed', createdAt: now - 3000 },
+    { type: 'expense', amountCents: 6800, description: 'Cena fin de semana', category: 'restaurants', date: `${currYM}-01`, status: 'completed', createdAt: now - 2000 },
+    { type: 'expense', amountCents: 6200, description: 'Gasolina', category: 'transport', date: `${currYM}-02`, status: 'completed', createdAt: now - 1000 },
+    { type: 'expense', amountCents: 4850, description: 'Fruta, carne y frescos', category: 'supermarket', date: `${currYM}-02`, status: 'completed', createdAt: now }
+  ])
+
+  await database.shoppingList.bulkAdd([
+    {
+      name: 'Pechuga de pollo',
+      quantity: 1,
+      unit: 'kg',
+      estimatedUnitCents: 790,
+      section: 'fresh',
+      checked: false,
+      marketSource: 'Precio medio mercado',
+      suggestedForMeal: 'Pollo al horno con patatas',
+      createdAt: now
+    },
+    {
+      name: 'Leche entera (pack 6)',
+      quantity: 1,
+      unit: 'pack',
+      estimatedUnitCents: 690,
+      section: 'pantry',
+      checked: false,
+      marketSource: 'Supermercado habitual',
+      createdAt: now
+    },
+    {
+      name: 'Detergente lavadora',
+      quantity: 2,
+      unit: 'botella',
+      estimatedUnitCents: 890,
+      section: 'household',
+      checked: false,
+      marketSource: 'Reposición stock bajo',
+      createdAt: now
+    }
   ])
 
   await database.utilities.bulkAdd([
@@ -379,7 +434,7 @@ export async function loadDemoHouseholdData(
       unitPriceCents: 18,
       fixedChargeCents: 1900,
       totalCents: 7120,
-      provider: 'Iberdrola',
+      provider: 'Enel / Iberdrola',
       createdAt: now
     },
     {
@@ -393,35 +448,7 @@ export async function loadDemoHouseholdData(
       unitPriceCents: 19,
       fixedChargeCents: 1950,
       totalCents: 8695,
-      provider: 'Iberdrola',
-      createdAt: now
-    },
-    {
-      utilityType: 'gas',
-      periodStart: `${prevYM}-01`,
-      periodEnd: `${prevYM}-28`,
-      meterPrev: 4200,
-      meterCurr: 4282,
-      consumption: 82,
-      unit: 'm3',
-      unitPriceCents: 68,
-      fixedChargeCents: 1100,
-      totalCents: 6676,
-      provider: 'Naturgy',
-      createdAt: now
-    },
-    {
-      utilityType: 'water',
-      periodStart: `${prevYM}-01`,
-      periodEnd: `${currYM}-01`,
-      meterPrev: 610,
-      meterCurr: 634,
-      consumption: 24,
-      unit: 'm3',
-      unitPriceCents: 185,
-      fixedChargeCents: 1650,
-      totalCents: 6090,
-      provider: 'Canal Municipal',
+      provider: 'Enel / Iberdrola',
       createdAt: now
     }
   ])
@@ -435,7 +462,6 @@ export async function loadDemoHouseholdData(
       pricePerBagCents: 495,
       totalCents: 14850,
       brand: 'ENplus A1 Pino',
-      supplier: 'Almacén Local',
       season,
       createdAt: now
     },
@@ -447,7 +473,6 @@ export async function loadDemoHouseholdData(
       pricePerBagCents: 520,
       totalCents: 10400,
       brand: 'ENplus A1 Pino',
-      supplier: 'Almacén Local',
       season,
       createdAt: now
     }
@@ -455,7 +480,7 @@ export async function loadDemoHouseholdData(
 
   await database.pelletUsages.bulkAdd([
     { date: `${prevYM}-15`, bagsUsed: 12, kgUsed: 180, season, notes: 'Quincena fría', createdAt: now },
-    { date: `${currYM}-01`, bagsUsed: 14, kgUsed: 210, season, notes: 'Uso diario estufa Ravelli', createdAt: now }
+    { date: `${currYM}-01`, bagsUsed: 14, kgUsed: 210, season, notes: 'Estufa Ravelli', createdAt: now }
   ])
 
   await database.inventory.bulkAdd([
@@ -472,7 +497,7 @@ export async function loadDemoHouseholdData(
     },
     {
       name: 'Aceite de oliva virgen extra',
-      quantity: 2,
+      quantity: 1,
       unit: 'L',
       purchasePriceCents: 950,
       location: 'Despensa',
@@ -482,14 +507,14 @@ export async function loadDemoHouseholdData(
       createdAt: now
     },
     {
-      name: 'Papel higiénico (pack 12)',
-      quantity: 3,
-      unit: 'pack',
-      purchasePriceCents: 540,
-      location: 'Baño / Armario',
-      minStock: 1,
+      name: 'Pasta italiana',
+      quantity: 4,
+      unit: 'paq',
+      purchasePriceCents: 135,
+      location: 'Despensa',
+      minStock: 2,
       lastPurchasedDate: `${currYM}-01`,
-      history: [{ date: `${currYM}-01`, quantity: 3, unitPriceCents: 540 }],
+      history: [{ date: `${currYM}-01`, quantity: 4, unitPriceCents: 135 }],
       createdAt: now
     }
   ])
@@ -502,7 +527,6 @@ export async function loadDemoHouseholdData(
     warrantyUntil: `${referenceDate.getFullYear() + 1}-10-12`,
     lastServiceDate: `${prevYM}-05`,
     nextServiceDate: `${referenceDate.getFullYear() + 1}-10-01`,
-    notes: 'Limpieza de tiro y crisol cada temporada',
     createdAt: now
   })
 
@@ -514,7 +538,6 @@ export async function loadDemoHouseholdData(
     warrantyUntil: `${currYM}-28`,
     lastServiceDate: `${prevYM}-01`,
     nextServiceDate: `${currYM}-20`,
-    notes: 'Revisión anual obligatoria de combustión',
     createdAt: now
   })
 
@@ -523,20 +546,16 @@ export async function loadDemoHouseholdData(
       itemId: ravelliId!,
       date: `${prevYM}-05`,
       operationType: 'cleaning',
-      description: 'Deshollinado anual y cambio de junta',
+      description: 'Deshollinado anual y junta',
       costCents: 9500,
-      technician: 'SAT Ravelli',
-      nextRecommendedDate: `${referenceDate.getFullYear() + 1}-10-01`,
       createdAt: now
     },
     {
       itemId: ferroliId!,
       date: `${prevYM}-01`,
       operationType: 'inspection',
-      description: 'Control presión y análisis de gases',
+      description: 'Análisis de combustión anual',
       costCents: 8500,
-      technician: 'Servicio Técnico Ferroli',
-      nextRecommendedDate: `${currYM}-20`,
       createdAt: now
     }
   ])

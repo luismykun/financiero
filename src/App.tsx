@@ -1,17 +1,19 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import {
-  Building2,
   Home,
+  ListOrdered,
   Moon,
-  ReceiptText,
+  PieChart,
+  Plus,
   Settings,
+  ShoppingBag,
   Sun,
-  TrendingUp,
   WifiOff
 } from 'lucide-react'
 import { db, DEFAULT_CONFIG, ensureDefaultConfig } from './db/database'
 import {
+  buildUnifiedMovementFeed,
   calculateCashFlowForecast,
   calculateCategoryBudgets,
   calculateMonthlySummary,
@@ -20,7 +22,7 @@ import {
   toYearMonth
 } from './engine/financeEngine'
 import { generateFinancialInsights } from './engine/insightsEngine'
-import { clearAllData } from './engine/backup'
+import { clearAllData, loadDemoHouseholdData } from './engine/backup'
 import { tr } from './i18n/translations'
 import type { FixedExpense, Transaction } from './types/models'
 import { DashboardTab } from './components/DashboardTab'
@@ -28,20 +30,21 @@ import { FinanceTab } from './components/FinanceTab'
 import { BudgetTab } from './components/BudgetTab'
 import { HouseTab, type HouseSection } from './components/HouseTab'
 import { SettingsTab } from './components/SettingsTab'
-import { FixedExpenseModal, TransactionModal } from './components/QuickModals'
+import { UnifiedEntryModal } from './components/QuickModals'
 
 type MainTab = 'home' | 'finance' | 'budget' | 'house' | 'settings'
 
 export default function App() {
   const [tab, setTab] = useState<MainTab>('home')
-  const [houseSection, setHouseSection] = useState<HouseSection>('utilities')
+  const [houseSection, setHouseSection] = useState<HouseSection>('shopping')
   const [yearMonth, setYearMonth] = useState(() => toYearMonth(new Date()))
   const [toast, setToast] = useState('')
   const [offline, setOffline] = useState(() => !navigator.onLine)
 
-  const [txModalMode, setTxModalMode] = useState<'expense' | 'income' | null>(null)
+  const [modalOpen, setModalOpen] = useState(false)
+  const [modalInitialMode, setModalInitialMode] = useState<'expense' | 'income'>('expense')
+  const [modalInitialRecurring, setModalInitialRecurring] = useState(false)
   const [editingTx, setEditingTx] = useState<Transaction | null>(null)
-  const [fixedModalOpen, setFixedModalOpen] = useState(false)
   const [editingFixed, setEditingFixed] = useState<FixedExpense | null>(null)
 
   useEffect(() => {
@@ -67,12 +70,20 @@ export default function App() {
   const maintenanceItems = useLiveQuery(() => db.maintenanceItems.toArray()) ?? []
   const maintenanceLogs = useLiveQuery(() => db.maintenanceLogs.toArray()) ?? []
   const documents = useLiveQuery(() => db.documents.toArray()) ?? []
+  const shoppingList = useLiveQuery(() => db.shoppingList.toArray()) ?? []
 
   const lang = config.language
-  const dark = config.theme === 'dark'
+  const dark = config.theme !== 'light' // Default rich obsidian dark mode
 
   const summary = useMemo(
-    () => calculateMonthlySummary({ yearMonth, transactions, fixedExpenses, config }),
+    () =>
+      calculateMonthlySummary({
+        yearMonth,
+        transactions,
+        fixedExpenses,
+        config,
+        referenceDate: new Date()
+      }),
     [yearMonth, transactions, fixedExpenses, config]
   )
 
@@ -93,8 +104,20 @@ export default function App() {
     [summary, transactions, fixedExpenses, budgetSettings, config]
   )
 
+  const unifiedFeed = useMemo(
+    () => buildUnifiedMovementFeed({ yearMonth, transactions, fixedExpenses }),
+    [yearMonth, transactions, fixedExpenses]
+  )
+
   const cashFlow = useMemo(
-    () => calculateCashFlowForecast({ yearMonth, transactions, fixedExpenses, config }),
+    () =>
+      calculateCashFlowForecast({
+        yearMonth,
+        transactions,
+        fixedExpenses,
+        config,
+        referenceDate: new Date()
+      }),
     [yearMonth, transactions, fixedExpenses, config]
   )
 
@@ -131,31 +154,23 @@ export default function App() {
     window.setTimeout(() => setToast(''), 2800)
   }
 
+  function openNewEntry(mode: 'expense' | 'income', recurring = false) {
+    setEditingTx(null)
+    setEditingFixed(null)
+    setModalInitialMode(mode)
+    setModalInitialRecurring(recurring)
+    setModalOpen(true)
+  }
+
   async function toggleTheme() {
     await db.config.put({ ...config, theme: dark ? 'light' : 'dark' })
   }
 
-  function handleQuickAction(
-    action: 'expense' | 'income' | 'fixed' | 'consumption' | 'budget' | 'insights'
-  ) {
-    if (action === 'expense') {
-      setEditingTx(null)
-      setTxModalMode('expense')
-    } else if (action === 'income') {
-      setEditingTx(null)
-      setTxModalMode('income')
-    } else if (action === 'fixed') {
-      setEditingFixed(null)
-      setFixedModalOpen(true)
-    } else if (action === 'consumption') {
-      setHouseSection('utilities')
-      setTab('house')
-    } else if (action === 'budget') {
-      setTab('budget')
-    } else if (action === 'insights') {
-      document.getElementById('casa-insights')?.scrollIntoView({ behavior: 'smooth' })
-    }
+  async function toggleHideBalances() {
+    await db.config.put({ ...config, hideBalances: !config.hideBalances })
   }
+
+  const foodBudget = categoryBudgets.find(b => b.category === 'supermarket')
 
   const defaultDate =
     yearMonth === toYearMonth(new Date())
@@ -164,7 +179,7 @@ export default function App() {
 
   const pageTitle =
     tab === 'home'
-      ? tr(lang, 'navHome')
+      ? 'CASA'
       : tab === 'finance'
         ? tr(lang, 'navMoney')
         : tab === 'budget'
@@ -174,16 +189,19 @@ export default function App() {
             : tr(lang, 'navSettings')
 
   return (
-    <div className={dark ? 'app dark' : 'app'}>
+    <div className={dark ? 'app dark' : 'app light'}>
       <header className="app-header">
-        <div>
-          <span className="eyebrow">CASA</span>
-          <h1>{pageTitle}</h1>
+        <div className="brand-block" onClick={() => setTab('home')} style={{ cursor: 'pointer' }}>
+          <div className="brand-logo">🏠</div>
+          <div>
+            <h1>{pageTitle}</h1>
+            <span className="brand-sub">{tr(lang, 'appTagline')}</span>
+          </div>
         </div>
         <div className="header-actions">
           {offline && (
-            <span className="offline-pill" title="Modo sin conexión activo">
-              <WifiOff size={14} /> Offline
+            <span className="offline-pill">
+              <WifiOff size={13} /> Offline
             </span>
           )}
           <button
@@ -191,7 +209,14 @@ export default function App() {
             aria-label="Cambiar tema"
             onClick={() => void toggleTheme()}
           >
-            {dark ? <Sun size={19} /> : <Moon size={19} />}
+            {dark ? <Sun size={18} /> : <Moon size={18} />}
+          </button>
+          <button
+            className={`icon-button ${tab === 'settings' ? 'active-gear' : ''}`}
+            aria-label={tr(lang, 'navSettings')}
+            onClick={() => setTab('settings')}
+          >
+            <Settings size={18} />
           </button>
         </div>
       </header>
@@ -199,12 +224,12 @@ export default function App() {
       <main className="app-main">
         {config.isDemoMode && (
           <div className="demo-banner">
-            <span>{tr(lang, 'demoBanner')}</span>
+            <span>✨ {tr(lang, 'demoBanner')}</span>
             <button
               className="btn-inline"
               onClick={async () => {
                 await clearAllData(db)
-                showToast(lang === 'it' ? 'Dati demo eliminati' : 'Datos demo borrados')
+                showToast(lang === 'it' ? 'Dati demo azzerati' : 'Datos demo vaciados')
               }}
             >
               {tr(lang, 'clearDemo')}
@@ -216,13 +241,44 @@ export default function App() {
           <DashboardTab
             lang={lang}
             yearMonth={yearMonth}
+            hideBalances={Boolean(config.hideBalances)}
+            onToggleHideBalances={() => void toggleHideBalances()}
             onChangeMonth={d => setYearMonth(prev => shiftYearMonth(prev, d))}
             summary={summary}
             limits={limits}
             categoryBudgets={categoryBudgets}
             insights={insights}
             cashFlow={cashFlow}
-            onQuickAction={handleQuickAction}
+            unifiedFeed={unifiedFeed}
+            shoppingList={shoppingList}
+            isEmptyDatabase={transactions.length === 0 && fixedExpenses.length === 0}
+            onLoadDemo={async () => {
+              await loadDemoHouseholdData(db)
+              showToast(
+                lang === 'it'
+                  ? 'Esempio caricato (Mutuo, Stipendio, Spesa...)'
+                  : 'Ejemplo cargado (Mutuo, Nómina, Lista compra...)'
+              )
+            }}
+            onOpenMovements={() => setTab('finance')}
+            onOpenShopping={() => {
+              setHouseSection('shopping')
+              setTab('house')
+            }}
+            onQuickAction={act => {
+              if (act === 'expense') openNewEntry('expense', false)
+              else if (act === 'income') openNewEntry('income', false)
+              else if (act === 'fixed') openNewEntry('expense', true)
+              else if (act === 'shopping') {
+                setHouseSection('shopping')
+                setTab('house')
+              } else if (act === 'consumption') {
+                setHouseSection('utilities')
+                setTab('house')
+              } else if (act === 'budget') {
+                setTab('budget')
+              }
+            }}
           />
         )}
 
@@ -230,27 +286,22 @@ export default function App() {
           <FinanceTab
             lang={lang}
             yearMonth={yearMonth}
+            onChangeMonth={d => setYearMonth(prev => shiftYearMonth(prev, d))}
             transactions={transactions}
+            fixedExpenses={fixedExpenses}
             fixedObligations={summary.fixedObligations}
-            onAddExpense={() => {
-              setEditingTx(null)
-              setTxModalMode('expense')
-            }}
-            onAddIncome={() => {
-              setEditingTx(null)
-              setTxModalMode('income')
-            }}
-            onAddFixed={() => {
-              setEditingFixed(null)
-              setFixedModalOpen(true)
-            }}
+            onAddExpense={() => openNewEntry('expense', false)}
+            onAddIncome={() => openNewEntry('income', false)}
+            onAddRecurring={() => openNewEntry('expense', true)}
             onEditTransaction={tx => {
               setEditingTx(tx)
-              setTxModalMode(tx.type)
+              setEditingFixed(null)
+              setModalOpen(true)
             }}
             onEditFixed={fe => {
               setEditingFixed(fe)
-              setFixedModalOpen(true)
+              setEditingTx(null)
+              setModalOpen(true)
             }}
             onToast={showToast}
           />
@@ -271,6 +322,9 @@ export default function App() {
             key={houseSection}
             lang={lang}
             initialSection={houseSection}
+            foodBudgetRemainingCents={foodBudget?.remainingCents ?? 0}
+            foodBudgetTotalCents={foodBudget?.effectiveMonthlyCents ?? 0}
+            shoppingList={shoppingList}
             utilities={utilities}
             pelletPurchases={pelletPurchases}
             pelletUsages={pelletUsages}
@@ -285,51 +339,55 @@ export default function App() {
         {tab === 'settings' && <SettingsTab config={config} onToast={showToast} />}
       </main>
 
-      <nav className="bottom-nav" aria-label="Navegación principal">
+      {/* Floating Glassmorphic Dock with Center + FAB */}
+      <nav className="floating-dock" aria-label="Navegación principal">
         <button className={tab === 'home' ? 'active' : ''} onClick={() => setTab('home')}>
           <Home size={20} />
           <span>{tr(lang, 'navHome')}</span>
         </button>
+
         <button className={tab === 'finance' ? 'active' : ''} onClick={() => setTab('finance')}>
-          <ReceiptText size={20} />
+          <ListOrdered size={20} />
           <span>{tr(lang, 'navMoney')}</span>
         </button>
+
+        <button
+          className="dock-fab"
+          aria-label="Añadir movimiento"
+          onClick={() => openNewEntry('expense', false)}
+        >
+          <Plus size={26} strokeWidth={2.6} />
+        </button>
+
         <button className={tab === 'budget' ? 'active' : ''} onClick={() => setTab('budget')}>
-          <TrendingUp size={20} />
+          <PieChart size={20} />
           <span>{tr(lang, 'navBudget')}</span>
         </button>
-        <button className={tab === 'house' ? 'active' : ''} onClick={() => setTab('house')}>
-          <Building2 size={20} />
+
+        <button
+          className={tab === 'house' ? 'active' : ''}
+          onClick={() => {
+            setHouseSection('shopping')
+            setTab('house')
+          }}
+        >
+          <ShoppingBag size={20} />
           <span>{tr(lang, 'navHouse')}</span>
-        </button>
-        <button className={tab === 'settings' ? 'active' : ''} onClick={() => setTab('settings')}>
-          <Settings size={20} />
-          <span>{tr(lang, 'navSettings')}</span>
         </button>
       </nav>
 
-      {txModalMode && (
-        <TransactionModal
-          mode={txModalMode}
+      {modalOpen && (
+        <UnifiedEntryModal
+          initialMode={modalInitialMode}
+          initialRecurring={modalInitialRecurring}
           lang={lang}
-          editing={editingTx}
+          editingTx={editingTx}
+          editingFixed={editingFixed}
           existingTransactions={transactions}
           defaultDate={defaultDate}
           onClose={() => {
-            setTxModalMode(null)
+            setModalOpen(false)
             setEditingTx(null)
-          }}
-          onSaved={showToast}
-        />
-      )}
-
-      {fixedModalOpen && (
-        <FixedExpenseModal
-          lang={lang}
-          editing={editingFixed}
-          defaultDate={defaultDate}
-          onClose={() => {
-            setFixedModalOpen(false)
             setEditingFixed(null)
           }}
           onSaved={showToast}

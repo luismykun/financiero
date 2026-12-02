@@ -1,5 +1,13 @@
 # Registro de desarrollo CASA
 
+## 2026-12-02 — Rediseño Fintech (Copilot/Monarch/iOS), Automáticos [R] y Compra Inteligente
+
+- **Rediseño visual completo**: estética *Obsidian Dark Mode + Frosted Glass Bento Cards* inspirada en Copilot Money y Monarch Money, barra flotante inferior con botón central `+`, avatares de categoría y números tabulares.
+- **Movimientos en primer plano**: sección *Últimos movimientos* directamente en `Inicio` y pestaña dedicada **Movimientos** agrupada por fecha.
+- **Reglas automáticas `[R]` de un solo registro**: gastos fijos como *Mutuo / Hipoteca* e ingresos fijos como *Nómina / Stipendio* se registran **una sola vez** y aparecen automáticamente cada mes en el listado de movimientos y en el cálculo disponible (con opción de omitir un mes suelto).
+- **Módulo Compra & Menú preparado para IA externa** ([ShoppingKitchenSection.tsx](file:///c:/Users/lcaballerotito/Desktop/financiero/src/components/ShoppingKitchenSection.tsx), [aiKitchenAdvisor.ts](file:///c:/Users/lcaballerotito/Desktop/financiero/src/services/aiKitchenAdvisor.ts)): lista de compra inteligente conectada al presupuesto de comida y al stock bajo de despensa, sugerencias de platos por coste/ración y contrato listo para conectar precios de mercado e IA externa más adelante.
+- Ampliada la suite automatizada a `15/15` tests en verde (`src/engine/casa.test.ts`).
+
 ## 2026-12-02 — Implementación completa Fases 1–5
 
 - Corregida configuración de dependencias (`package.json`, `vite.config.ts`) e instalados paquetes (`136` paquetes).

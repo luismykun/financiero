@@ -62,30 +62,38 @@ export interface Transaction {
   date: string // YYYY-MM-DD
   status: TransactionStatus // 'completed' (received/paid) or 'expected' (upcoming income)
   incomeType?: IncomeType
-  fixedExpenseId?: number // links a paid fixed bill to prevent double-counting
+  fixedExpenseId?: number // links an explicit payment/override to a recurring rule
   recurring?: boolean // legacy v1 compatibility
   frequency?: Frequency
   notes?: string
   createdAt: number
 }
 
+/**
+ * Recurring rule (set ONCE, applies automatically every month/quarter/year).
+ * Supports both fixed expenses (e.g., Mutuo/Hipoteca, Netflix, Luz) AND recurring incomes (e.g., Nómina/Stipendio).
+ */
 export interface FixedExpense {
   id?: number
+  kind?: 'expense' | 'income' // defaults to 'expense' for backward compatibility
   name: string
-  category: FixedCategory
+  category: FixedCategory | IncomeType | VariableCategory
   amountCents: number
   frequency: Frequency
   paymentDay: number // 1..31
   dueMonth?: number // 1..12 for yearly, or anchor month for quarterly
+  autoPost?: boolean // defaults to true: automatically settles on paymentDay each month without manual re-entry
+  skippedMonths?: string[] // YYYY-MM list if user skips a single month
   active: boolean
   startDate: string // YYYY-MM-DD
+  endDate?: string // optional YYYY-MM-DD (e.g., end of loan/mutuo)
   notes?: string
   createdAt: number
 }
 
 export interface BudgetSetting {
   category: VariableCategory
-  customMonthlyCents?: number // undefined = use intelligent recommendation
+  customMonthlyCents?: number
   rolloverEnabled: boolean
 }
 
@@ -93,12 +101,31 @@ export interface FinancialConfig {
   id: 'default'
   language: Language
   theme: ThemeMode
-  emergencyReserveCents: number // minimum cash buffer kept untouched
-  monthlyReserveContributionCents: number // planned monthly reserve allocation
-  monthlySavingsTargetCents: number // planned monthly savings allocation
-  nextIncomeDay: number // typical payday 1..31
+  emergencyReserveCents: number
+  monthlyReserveContributionCents: number
+  monthlySavingsTargetCents: number
+  nextIncomeDay: number
   rolloverDefault: boolean
   isDemoMode: boolean
+  hideBalances?: boolean
+  aiKitchenEnabled?: boolean
+  aiProviderEndpoint?: string
+}
+
+export type ShoppingSection = 'fresh' | 'pantry' | 'household' | 'other'
+
+export interface ShoppingItem {
+  id?: number
+  name: string
+  quantity: number
+  unit: string
+  estimatedUnitCents: number
+  section: ShoppingSection
+  checked: boolean
+  fromLowStockInventoryId?: number
+  marketSource?: string // prepared for future live market price / AI integration
+  suggestedForMeal?: string // prepared for future daily meal suggestion link
+  createdAt: number
 }
 
 export type UtilityType = 'electricity' | 'gas' | 'water'
@@ -106,13 +133,13 @@ export type UtilityType = 'electricity' | 'gas' | 'water'
 export interface UtilityRecord {
   id?: number
   utilityType: UtilityType
-  periodStart: string // YYYY-MM-DD
-  periodEnd: string // YYYY-MM-DD
+  periodStart: string
+  periodEnd: string
   meterPrev?: number
   meterCurr?: number
-  consumption: number // kWh or m3
+  consumption: number
   unit: 'kWh' | 'm3'
-  unitPriceCents: number // integer cents per unit (or hundredths -> we store cents per 100 units or cents per unit; let's store microCents or cents with 4-decimal precision: unitPriceMilliCents = price * 10000? Let's keep unitPriceCentsPer100 = integer)
+  unitPriceCents: number
   fixedChargeCents: number
   totalCents: number
   provider?: string
@@ -122,7 +149,7 @@ export interface UtilityRecord {
 
 export interface PelletPurchase {
   id?: number
-  date: string // YYYY-MM-DD
+  date: string
   bags: number
   bagWeightKg: number
   totalKg: number
@@ -130,14 +157,14 @@ export interface PelletPurchase {
   totalCents: number
   brand?: string
   supplier?: string
-  season: string // e.g. '2026-2027'
+  season: string
   notes?: string
   createdAt: number
 }
 
 export interface PelletUsage {
   id?: number
-  date: string // YYYY-MM-DD
+  date: string
   bagsUsed: number
   kgUsed: number
   season: string
@@ -156,7 +183,7 @@ export interface InventoryItem {
   name: string
   quantity: number
   unit: string
-  purchasePriceCents: number // per unit
+  purchasePriceCents: number
   location: string
   minStock: number
   lastPurchasedDate?: string
@@ -231,5 +258,6 @@ export interface BackupPayload {
     maintenanceItems: MaintenanceItem[]
     maintenanceLogs: MaintenanceLog[]
     documents: DocumentRecord[]
+    shoppingList?: ShoppingItem[]
   }
 }

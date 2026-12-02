@@ -9,6 +9,7 @@ import type {
   MaintenanceLog,
   PelletPurchase,
   PelletUsage,
+  ShoppingItem,
   Transaction,
   UtilityRecord
 } from '../types/models'
@@ -16,13 +17,15 @@ import type {
 export const DEFAULT_CONFIG: FinancialConfig = {
   id: 'default',
   language: 'es',
-  theme: 'light',
+  theme: 'dark', // Default obsidian dark mode (Copilot Money / Revolut standard)
   emergencyReserveCents: 0,
   monthlyReserveContributionCents: 0,
   monthlySavingsTargetCents: 0,
   nextIncomeDay: 1,
   rolloverDefault: false,
-  isDemoMode: false
+  isDemoMode: false,
+  hideBalances: false,
+  aiKitchenEnabled: false
 }
 
 export class CasaDB extends Dexie {
@@ -37,21 +40,35 @@ export class CasaDB extends Dexie {
   maintenanceItems!: EntityTable<MaintenanceItem, 'id'>
   maintenanceLogs!: EntityTable<MaintenanceLog, 'id'>
   documents!: EntityTable<DocumentRecord, 'id'>
+  shoppingList!: EntityTable<ShoppingItem, 'id'>
 
   constructor(name = 'CasaDatabase') {
     super(name)
 
-    // Keep version 1 for backward compatibility with early Phase 1 prototypes
     this.version(1).stores({
       transactions: '++id,type,date,category,recurring'
     })
 
-    // Version 2: full local-first household & financial intelligence schema
-    this.version(2)
+    this.version(2).stores({
+      config: 'id',
+      transactions: '++id,type,date,category,status,fixedExpenseId',
+      fixedExpenses: '++id,category,frequency,active,paymentDay',
+      budgetSettings: 'category',
+      utilities: '++id,utilityType,periodStart,periodEnd',
+      pelletPurchases: '++id,date,season',
+      pelletUsages: '++id,date,season',
+      inventory: '++id,name,location',
+      maintenanceItems: '++id,deviceType,nextServiceDate,warrantyUntil',
+      maintenanceLogs: '++id,itemId,date,operationType',
+      documents: '++id,relatedType,relatedId,uploadedAt'
+    })
+
+    // Version 3: Smart shopping list & auto-recurring incomes/expenses
+    this.version(3)
       .stores({
         config: 'id',
         transactions: '++id,type,date,category,status,fixedExpenseId',
-        fixedExpenses: '++id,category,frequency,active,paymentDay',
+        fixedExpenses: '++id,kind,category,frequency,active,paymentDay',
         budgetSettings: 'category',
         utilities: '++id,utilityType,periodStart,periodEnd',
         pelletPurchases: '++id,date,season',
@@ -59,29 +76,17 @@ export class CasaDB extends Dexie {
         inventory: '++id,name,location',
         maintenanceItems: '++id,deviceType,nextServiceDate,warrantyUntil',
         maintenanceLogs: '++id,itemId,date,operationType',
-        documents: '++id,relatedType,relatedId,uploadedAt'
+        documents: '++id,relatedType,relatedId,uploadedAt',
+        shoppingList: '++id,section,checked,fromLowStockInventoryId'
       })
       .upgrade(async tx => {
-        // Migrate legacy v1 transactions: default missing status to 'completed'
-        const legacyTx = await tx.table('transactions').toArray()
-        for (const item of legacyTx) {
-          if (!item.status) {
-            await tx.table('transactions').update(item.id, { status: 'completed' })
-          }
-          // Migrate legacy recurring expense into fixedExpenses table so it doesn't vanish next month
-          if (item.type === 'expense' && item.recurring) {
-            const paymentDay = Number(String(item.date).slice(8, 10)) || 1
-            const fixedId = await tx.table('fixedExpenses').add({
-              name: item.description || item.category,
-              category: 'other_fixed',
-              amountCents: item.amountCents,
-              frequency: item.frequency || 'monthly',
-              paymentDay,
-              active: true,
-              startDate: item.date,
-              createdAt: item.createdAt || Date.now()
+        const fixed = await tx.table('fixedExpenses').toArray()
+        for (const item of fixed) {
+          if (!item.kind) {
+            await tx.table('fixedExpenses').update(item.id, {
+              kind: 'expense',
+              autoPost: item.autoPost ?? true
             })
-            await tx.table('transactions').update(item.id, { fixedExpenseId: fixedId })
           }
         }
       })

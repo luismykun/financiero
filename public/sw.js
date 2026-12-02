@@ -1,9 +1,23 @@
-const CACHE_NAME = 'casa-pwa-v2'
-const CORE_ASSETS = ['/', '/index.html', '/manifest.webmanifest', '/icon-192.png', '/icon-512.png']
+const CACHE_NAME = 'casa-pwa-v4'
+
+function scopedPaths() {
+  const scope = self.registration ? self.registration.scope : self.location.origin + '/'
+  return [
+    scope,
+    new URL('index.html', scope).href,
+    new URL('manifest.webmanifest', scope).href,
+    new URL('icon-192.png', scope).href,
+    new URL('icon-512.png', scope).href,
+    new URL('apple-touch-icon.png', scope).href
+  ]
+}
 
 self.addEventListener('install', event => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then(cache => cache.addAll(CORE_ASSETS)).then(() => self.skipWaiting())
+    caches
+      .open(CACHE_NAME)
+      .then(cache => cache.addAll(scopedPaths()))
+      .then(() => self.skipWaiting())
   )
 })
 
@@ -24,16 +38,18 @@ self.addEventListener('fetch', event => {
   const url = new URL(request.url)
   if (url.origin !== self.location.origin) return
 
-  // Network-first for HTML navigation, cache-first for static assets
+  const scope = self.registration ? self.registration.scope : self.location.origin + '/'
+  const fallbackHtml = new URL('index.html', scope).href
+
   if (request.mode === 'navigate') {
     event.respondWith(
       fetch(request)
         .then(response => {
           const clone = response.clone()
-          caches.open(CACHE_NAME).then(cache => cache.put('/index.html', clone))
+          caches.open(CACHE_NAME).then(cache => cache.put(fallbackHtml, clone))
           return response
         })
-        .catch(() => caches.match('/index.html'))
+        .catch(() => caches.match(fallbackHtml))
     )
     return
   }

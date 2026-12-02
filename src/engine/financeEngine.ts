@@ -12,6 +12,12 @@ export function toYearMonth(date: Date): string {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`
 }
 
+export function toLocalDateStr(date: Date): string {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(
+    date.getDate()
+  ).padStart(2, '0')}`
+}
+
 export function getPreviousYearMonth(yearMonth: string): string {
   const [y, m] = yearMonth.split('-').map(Number)
   const d = new Date(y, m - 2, 1)
@@ -29,9 +35,6 @@ export function shiftYearMonth(yearMonth: string, deltaMonths: number): string {
   return toYearMonth(d)
 }
 
-/**
- * Converts a monthly, quarterly, or yearly amount into its monthly equivalent in integer cents.
- */
 export function monthlyEquivalent(amountCents: number, frequency: Frequency): number {
   if (frequency === 'quarterly') return Math.round(amountCents / 3)
   if (frequency === 'yearly') return Math.round(amountCents / 12)
@@ -39,32 +42,35 @@ export function monthlyEquivalent(amountCents: number, frequency: Frequency): nu
 }
 
 /**
- * Determines whether a quarterly or yearly fixed expense actually falls due in the given YYYY-MM month.
+ * Determines whether a monthly, quarterly, or yearly recurring rule falls due in `yearMonth`.
  */
 export function isFixedDueInMonth(expense: FixedExpense, yearMonth: string): boolean {
   if (!expense.active) return false
   if (expense.startDate && expense.startDate.slice(0, 7) > yearMonth) return false
+  if (expense.endDate && expense.endDate.slice(0, 7) < yearMonth) return false
+  if (expense.skippedMonths?.includes(yearMonth)) return false
+
   const [, month] = yearMonth.split('-').map(Number)
   if (expense.frequency === 'monthly') return true
   const anchorMonth = expense.dueMonth ?? (Number(expense.startDate?.slice(5, 7)) || 1)
   if (expense.frequency === 'yearly') {
     return month === anchorMonth
   }
-  // quarterly: every 3 months from anchorMonth
-  return ((month - anchorMonth) % 3 + 3) % 3 === 0
+  return (((month - anchorMonth) % 3) + 3) % 3 === 0
 }
 
 export interface FixedObligationItem {
   expense: FixedExpense
   dueThisMonth: boolean
-  dueAmountCents: number // actual cash bill due this month (0 if non-monthly sinking reserve only)
-  monthlyEquivalentCents: number // monthly budget commitment
+  dueAmountCents: number
+  monthlyEquivalentCents: number
   isPaid: boolean
+  isAutoSettled: boolean
   paidTransactionId?: number
   paidAmountCents: number
-  remainingDueCents: number // cash still owed this month
-  reserveContributionCents: number // sinking fund reserved for non-monthly bills not due this month
-  paymentDate: string // YYYY-MM-DD
+  remainingDueCents: number
+  reserveContributionCents: number
+  paymentDate: string
 }
 
 export interface FixedObligationsSummary {
@@ -77,19 +83,31 @@ export interface FixedObligationsSummary {
 }
 
 /**
- * Computes fixed obligations for a given month while strictly preventing double-counting
- * with transactions already recorded as paid for a fixed expense.
+ * Computes fixed expense obligations for `yearMonth`.
+ * - Never double-counts manual transactions linked to a recurring rule.
+ * - Supports automatic monthly settlement (`autoPost === true` when `paymentDate <= todayStr`)
+ *   so recurring commitments like Mutuo/Hipoteca apply every month without manual re-entry.
  */
 export function getFixedObligationsForMonth(
   fixedExpenses: FixedExpense[],
   transactions: Transaction[],
-  yearMonth: string
+  yearMonth: string,
+  referenceDate?: Date
 ): FixedObligationsSummary {
   const monthTx = transactions.filter(t => t.date.startsWith(yearMonth) && t.type === 'expense')
   const daysInMonth = getDaysInMonth(yearMonth)
+  const todayStr = referenceDate ? toLocalDateStr(referenceDate) : null
 
-  const items: FixedObligationItem[] = fixedExpenses
-    .filter(e => e.active && (!e.startDate || e.startDate.slice(0, 7) <= yearMonth))
+  const expenseRules = fixedExpenses.filter(
+    e =>
+      (e.kind ?? 'expense') === 'expense' &&
+      e.active &&
+      (!e.startDate || e.startDate.slice(0, 7) <= yearMonth) &&
+      (!e.endDate || e.endDate.slice(0, 7) >= yearMonth) &&
+      !e.skippedMonths?.includes(yearMonth)
+  )
+
+  const items: FixedObligationItem[] = expenseRules
     .map(expense => {
       const dueThisMonth = isFixedDueInMonth(expense, yearMonth)
       const eq = monthlyEquivalent(expense.amountCents, expense.frequency)
@@ -97,7 +115,6 @@ export function getFixedObligationsForMonth(
       const clampedDay = Math.min(Math.max(1, expense.paymentDay || 1), daysInMonth)
       const paymentDate = `${yearMonth}-${String(clampedDay).padStart(2, '0')}`
 
-      // Match by explicit fixedExpenseId first, otherwise avoid double-count if identical paid entry exists
       const linkedTx = monthTx.find(
         t =>
           t.status === 'completed' &&
@@ -107,8 +124,19 @@ export function getFixedObligationsForMonth(
               t.amountCents === expense.amountCents))
       )
 
-      const isPaid = Boolean(linkedTx)
-      const paidAmountCents = linkedTx ? linkedTx.amountCents : 0
+      const autoSettled =
+        !linkedTx &&
+        dueThisMonth &&
+        expense.autoPost === true &&
+        todayStr !== null &&
+        paymentDate <= todayStr
+
+      const isPaid = Boolean(linkedTx) || autoSettled
+      const paidAmountCents = linkedTx
+        ? linkedTx.amountCents
+        : autoSettled
+          ? dueAmountCents
+          : 0
       const remainingDueCents = dueThisMonth ? Math.max(0, dueAmountCents - paidAmountCents) : 0
       const reserveContributionCents = dueThisMonth ? 0 : eq
 
@@ -118,6 +146,7 @@ export function getFixedObligationsForMonth(
         dueAmountCents,
         monthlyEquivalentCents: eq,
         isPaid,
+        isAutoSettled: autoSettled,
         paidTransactionId: linkedTx?.id,
         paidAmountCents,
         remainingDueCents,
@@ -131,9 +160,6 @@ export function getFixedObligationsForMonth(
   const upcomingFixedCents = items.reduce((sum, i) => sum + i.remainingDueCents, 0)
   const nonMonthlyReserveCents = items.reduce((sum, i) => sum + i.reserveContributionCents, 0)
   const totalDueThisMonthCents = items.reduce((sum, i) => sum + i.dueAmountCents, 0)
-
-  // Monthly commitment uses actual paid + upcoming for monthly bills, and monthly equivalent for non-monthly bills
-  // (or full due if due this month and no prior sinking fund was accumulated — we track both clearly).
   const totalMonthlyCommitmentCents = paidFixedCents + upcomingFixedCents + nonMonthlyReserveCents
 
   return {
@@ -146,9 +172,51 @@ export function getFixedObligationsForMonth(
   }
 }
 
-/**
- * Returns variable expenses for a month, strictly excluding transactions already linked to a fixed expense.
- */
+export interface RecurringIncomeItem {
+  rule: FixedExpense
+  paymentDate: string
+  amountCents: number
+  isReceived: boolean
+  isAutoSettled: boolean
+  linkedTransactionId?: number
+}
+
+export function getRecurringIncomesForMonth(
+  fixedExpenses: FixedExpense[],
+  transactions: Transaction[],
+  yearMonth: string,
+  referenceDate = new Date()
+): RecurringIncomeItem[] {
+  const monthIncomes = transactions.filter(t => t.date.startsWith(yearMonth) && t.type === 'income')
+  const daysInMonth = getDaysInMonth(yearMonth)
+  const todayStr = toLocalDateStr(referenceDate)
+
+  return fixedExpenses
+    .filter(e => e.kind === 'income' && isFixedDueInMonth(e, yearMonth))
+    .map(rule => {
+      const clampedDay = Math.min(Math.max(1, rule.paymentDay || 1), daysInMonth)
+      const paymentDate = `${yearMonth}-${String(clampedDay).padStart(2, '0')}`
+      const linked = monthIncomes.find(
+        t =>
+          t.fixedExpenseId === rule.id ||
+          (t.fixedExpenseId == null &&
+            t.description.trim().toLowerCase() === rule.name.trim().toLowerCase() &&
+            t.amountCents === rule.amountCents)
+      )
+      const autoSettled =
+        !linked && (rule.autoPost ?? true) && paymentDate <= todayStr
+      const isReceived = linked ? linked.status === 'completed' : autoSettled
+      return {
+        rule,
+        paymentDate,
+        amountCents: linked ? linked.amountCents : rule.amountCents,
+        isReceived,
+        isAutoSettled: autoSettled,
+        linkedTransactionId: linked?.id
+      }
+    })
+}
+
 export function getVariableTransactionsForMonth(
   transactions: Transaction[],
   fixedObligations: FixedObligationsSummary,
@@ -167,6 +235,100 @@ export function getVariableTransactionsForMonth(
   )
 }
 
+export interface UnifiedMovementItem {
+  uid: string
+  source: 'manual' | 'recurring'
+  type: 'income' | 'expense'
+  amountCents: number
+  description: string
+  category: string
+  date: string
+  state: 'completed' | 'auto_settled' | 'scheduled'
+  frequency?: Frequency
+  transaction?: Transaction
+  recurringRule?: FixedExpense
+}
+
+/**
+ * Builds the complete unified timeline of a month's movements:
+ * combines manual transactions AND auto-projected recurring expenses/incomes (like Mutuo or Stipendio)
+ * without duplicating any linked record.
+ */
+export function buildUnifiedMovementFeed(params: {
+  yearMonth: string
+  transactions: Transaction[]
+  fixedExpenses: FixedExpense[]
+  referenceDate?: Date
+}): UnifiedMovementItem[] {
+  const { yearMonth, transactions, fixedExpenses, referenceDate = new Date() } = params
+  const fixedObs = getFixedObligationsForMonth(fixedExpenses, transactions, yearMonth, referenceDate)
+  const recIncomes = getRecurringIncomesForMonth(fixedExpenses, transactions, yearMonth, referenceDate)
+
+  const linkedRuleByTxId = new Map<number, FixedExpense>()
+  for (const item of fixedObs.items) {
+    if (item.paidTransactionId != null) linkedRuleByTxId.set(item.paidTransactionId, item.expense)
+  }
+  for (const inc of recIncomes) {
+    if (inc.linkedTransactionId != null) linkedRuleByTxId.set(inc.linkedTransactionId, inc.rule)
+  }
+
+  const manualItems: UnifiedMovementItem[] = transactions
+    .filter(t => t.date.startsWith(yearMonth))
+    .map(tx => {
+      const linkedRule = tx.id != null ? linkedRuleByTxId.get(tx.id) : undefined
+      return {
+        uid: `tx-${tx.id ?? tx.createdAt}`,
+        source: linkedRule ? 'recurring' : 'manual',
+        type: tx.type,
+        amountCents: tx.amountCents,
+        description: tx.description,
+        category: tx.category,
+        date: tx.date,
+        state: tx.status === 'expected' ? 'scheduled' : 'completed',
+        frequency: linkedRule?.frequency ?? tx.frequency,
+        transaction: tx,
+        recurringRule: linkedRule
+      }
+    })
+
+  const virtualRecurringExpenses: UnifiedMovementItem[] = fixedObs.items
+    .filter(item => item.dueThisMonth && item.paidTransactionId == null)
+    .map(item => ({
+      uid: `rec-exp-${item.expense.id}-${yearMonth}`,
+      source: 'recurring',
+      type: 'expense',
+      amountCents: item.dueAmountCents,
+      description: item.expense.name,
+      category: item.expense.category,
+      date: item.paymentDate,
+      state: item.isAutoSettled ? 'auto_settled' : 'scheduled',
+      frequency: item.expense.frequency,
+      recurringRule: item.expense
+    }))
+
+  const virtualRecurringIncomes: UnifiedMovementItem[] = recIncomes
+    .filter(inc => inc.linkedTransactionId == null)
+    .map(inc => ({
+      uid: `rec-inc-${inc.rule.id}-${yearMonth}`,
+      source: 'recurring',
+      type: 'income',
+      amountCents: inc.amountCents,
+      description: inc.rule.name,
+      category: inc.rule.category,
+      date: inc.paymentDate,
+      state: inc.isAutoSettled ? 'auto_settled' : 'scheduled',
+      frequency: inc.rule.frequency,
+      recurringRule: inc.rule
+    }))
+
+  return [...manualItems, ...virtualRecurringExpenses, ...virtualRecurringIncomes].sort((a, b) => {
+    // Sort by date descending, then manual newest first
+    const cmp = b.date.localeCompare(a.date)
+    if (cmp !== 0) return cmp
+    return (b.transaction?.createdAt ?? 0) - (a.transaction?.createdAt ?? 0)
+  })
+}
+
 export interface MonthlySummary {
   yearMonth: string
   receivedIncomeCents: number
@@ -180,17 +342,8 @@ export interface MonthlySummary {
   plannedReserveCents: number
   plannedSavingsCents: number
   emergencyReserveCents: number
-  /**
-   * Monthly available money = Total expected+received income - Fixed commitments - Variable already spent - Planned reserves - Savings allocations
-   */
   monthlyAvailableCents: number
-  /**
-   * Remaining discretionary budget before variable expenses (Total income - Fixed - Reserves - Savings)
-   */
   discretionaryPoolCents: number
-  /**
-   * Cash genuinely available right now based ONLY on received income (never counts expected income or committed upcoming bills as spendable).
-   */
   cashAvailableNowCents: number
   fixedObligations: FixedObligationsSummary
   dataConfidence: 'complete' | 'partial' | 'insufficient'
@@ -202,21 +355,47 @@ export function calculateMonthlySummary(params: {
   transactions: Transaction[]
   fixedExpenses: FixedExpense[]
   config: FinancialConfig
+  referenceDate?: Date
 }): MonthlySummary {
-  const { yearMonth, transactions, fixedExpenses, config } = params
+  const { yearMonth, transactions, fixedExpenses, config, referenceDate } = params
   const monthTx = transactions.filter(t => t.date.startsWith(yearMonth))
 
-  const receivedIncomeCents = monthTx
-    .filter(t => t.type === 'income' && t.status === 'completed')
+  const recIncomes = getRecurringIncomesForMonth(
+    fixedExpenses,
+    transactions,
+    yearMonth,
+    referenceDate ?? new Date()
+  )
+  const linkedIncomeTxIds = new Set(
+    recIncomes.map(r => r.linkedTransactionId).filter((id): id is number => id != null)
+  )
+
+  const manualReceivedIncome = monthTx
+    .filter(t => t.type === 'income' && t.status === 'completed' && (t.id == null || !linkedIncomeTxIds.has(t.id)))
     .reduce((sum, t) => sum + t.amountCents, 0)
 
-  const expectedIncomeCents = monthTx
-    .filter(t => t.type === 'income' && t.status === 'expected')
+  const manualExpectedIncome = monthTx
+    .filter(t => t.type === 'income' && t.status === 'expected' && (t.id == null || !linkedIncomeTxIds.has(t.id)))
     .reduce((sum, t) => sum + t.amountCents, 0)
 
+  const recurringReceivedIncome = recIncomes
+    .filter(r => r.isReceived)
+    .reduce((sum, r) => sum + r.amountCents, 0)
+
+  const recurringExpectedIncome = recIncomes
+    .filter(r => !r.isReceived)
+    .reduce((sum, r) => sum + r.amountCents, 0)
+
+  const receivedIncomeCents = manualReceivedIncome + recurringReceivedIncome
+  const expectedIncomeCents = manualExpectedIncome + recurringExpectedIncome
   const totalIncomeCents = receivedIncomeCents + expectedIncomeCents
 
-  const fixedObligations = getFixedObligationsForMonth(fixedExpenses, transactions, yearMonth)
+  const fixedObligations = getFixedObligationsForMonth(
+    fixedExpenses,
+    transactions,
+    yearMonth,
+    referenceDate
+  )
   const variableTxs = getVariableTransactionsForMonth(transactions, fixedObligations, yearMonth)
   const variableSpentCents = variableTxs.reduce((sum, t) => sum + t.amountCents, 0)
 
@@ -247,7 +426,7 @@ export function calculateMonthlySummary(params: {
   } else if (receivedIncomeCents === 0 && expectedIncomeCents > 0) {
     uncertaintyNotes.push('only_expected_income')
   }
-  if (fixedExpenses.filter(f => f.active).length === 0) {
+  if (fixedExpenses.filter(f => f.active && (f.kind ?? 'expense') === 'expense').length === 0) {
     uncertaintyNotes.push('no_fixed_expenses')
   }
   if (variableTxs.length === 0) {
@@ -296,14 +475,6 @@ export interface SafeSpendingLimits {
   explanationCode: 'cash_on_hand' | 'projected_income' | 'deficit' | 'no_income'
 }
 
-/**
- * Intelligent safe spending calculator.
- * Does NOT naively divide remaining balance by days:
- * - Protects upcoming unpaid bills due before the next income date.
- * - Protects non-monthly sinking reserves, planned monthly reserve, and savings targets.
- * - Handles irregular or unreceived expected income conservatively while showing projected numbers transparently.
- * - Never returns negative daily/weekly spending limits; instead exposes `deficitCents`.
- */
 export function calculateSafeSpendingLimits(params: {
   summary: MonthlySummary
   transactions: Transaction[]
@@ -311,7 +482,6 @@ export function calculateSafeSpendingLimits(params: {
   referenceDate?: Date
 }): SafeSpendingLimits {
   const { summary, transactions, config, referenceDate = new Date() } = params
-  const [year, month] = summary.yearMonth.split('-').map(Number)
   const daysInMonth = getDaysInMonth(summary.yearMonth)
 
   const refYearMonth = toYearMonth(referenceDate)
@@ -324,7 +494,6 @@ export function calculateSafeSpendingLimits(params: {
 
   const daysRemainingInMonth = Math.max(1, daysInMonth - currentDay + 1)
 
-  // Determine next expected income date
   const expectedIncomes = transactions
     .filter(t => t.type === 'income' && t.status === 'expected' && t.date.startsWith(summary.yearMonth))
     .map(t => Number(t.date.slice(8, 10)))
@@ -338,7 +507,6 @@ export function calculateSafeSpendingLimits(params: {
     nextIncomeDayInMonth = expectedIncomes[0]
     daysUntilNextIncome = Math.max(1, nextIncomeDayInMonth - currentDay)
   } else {
-    // Next income is on config.nextIncomeDay of next month (or remaining days of current month if later)
     const payDay = Math.min(Math.max(1, config.nextIncomeDay || 1), 28)
     if (payDay > currentDay && summary.receivedIncomeCents === 0) {
       nextIncomeDayInMonth = payDay
@@ -348,7 +516,6 @@ export function calculateSafeSpendingLimits(params: {
     }
   }
 
-  // Bills due between today and the next income date (or end of month if no expected income later this month)
   const upcomingBillsBeforeNextIncomeCents = summary.fixedObligations.items
     .filter(item => {
       if (item.remainingDueCents <= 0) return false
@@ -374,7 +541,6 @@ export function calculateSafeSpendingLimits(params: {
     }
   }
 
-  // Conservative spendable pool until next income based on RECEIVED cash minus bills due before next income
   const hasReceivedIncome = summary.receivedIncomeCents > 0
   const cashUntilNextIncome =
     summary.receivedIncomeCents -
@@ -385,10 +551,6 @@ export function calculateSafeSpendingLimits(params: {
     summary.plannedReserveCents -
     summary.plannedSavingsCents
 
-  // If user has received cash, anchor today's safe spend to the minimum of:
-  // 1) cash available until next income (so you don't spend tomorrow's rent!)
-  // 2) monthlyAvailableCents (so you don't overspend the whole month's plan!)
-  // If user only has expected income (e.g., start of month before payday), show conservative projection with flag.
   const usedConservativeCashBasis = hasReceivedIncome
   const effectivePool = hasReceivedIncome
     ? Math.min(cashUntilNextIncome, summary.monthlyAvailableCents)
@@ -436,10 +598,6 @@ export function calculateSafeSpendingLimits(params: {
   }
 }
 
-/**
- * Default intelligent allocation weights across the 9 variable budget categories.
- * Sum = 100.
- */
 export const DEFAULT_CATEGORY_WEIGHTS: Record<VariableCategory, number> = {
   supermarket: 32,
   restaurants: 10,
@@ -492,13 +650,13 @@ export function calculateCategoryBudgets(params: {
     summary.yearMonth
   )
 
-  // Previous month spending for rollover calculations
   const prevYM = getPreviousYearMonth(summary.yearMonth)
   const prevSummary = calculateMonthlySummary({
     yearMonth: prevYM,
     transactions,
     fixedExpenses,
-    config
+    config,
+    referenceDate
   })
   const prevVariableTxs = getVariableTransactionsForMonth(
     transactions,
@@ -523,7 +681,6 @@ export function calculateCategoryBudgets(params: {
       ? Math.max(0, setting!.customMonthlyCents!)
       : defaultRecommended
 
-    // Rollover rule: if enabled and previous month had income data, carry over unused positive balance (capped at 50% of monthly budget to keep realism)
     let rolloverCents = 0
     const rolloverOn = setting ? setting.rolloverEnabled : config.rolloverDefault
     if (rolloverOn && prevSummary.totalIncomeCents > 0) {
@@ -548,7 +705,6 @@ export function calculateCategoryBudgets(params: {
     const recommendedDailyCents = Math.floor(effectiveMonthlyCents / daysInMonth)
     const recommendedWeeklyCents = Math.round((effectiveMonthlyCents * 7) / daysInMonth)
 
-    // Forecast at end of month: smooth early-month extrapolation (days 1-3 blend with budget pace to prevent 30x spikes on day 1)
     let endOfMonthForecastCents = actualSpentCents
     if (refYM === summary.yearMonth) {
       if (elapsedDays >= 4) {
@@ -603,9 +759,6 @@ export interface AffordabilitySimulation {
   reasonCode: 'within_margin' | 'reduces_daily_tight' | 'exceeds_available' | 'touches_emergency'
 }
 
-/**
- * Answers: "Can I afford an unexpected purchase of X?"
- */
 export function simulateAffordability(
   purchaseCents: number,
   summary: MonthlySummary,
@@ -633,7 +786,6 @@ export function simulateAffordability(
     }
   }
 
-  // If purchase uses more than 60% of remaining spendable pool, mark as 'tight'
   const shareOfPool =
     limits.spendableUntilNextIncomeCents > 0
       ? purchaseCents / limits.spendableUntilNextIncomeCents
@@ -662,9 +814,6 @@ export function simulateAffordability(
   }
 }
 
-/**
- * Detects potential duplicate transactions (same type, identical amount, within ±2 days, same category or matching text).
- */
 export function detectDuplicateTransaction(
   candidate: Pick<Transaction, 'type' | 'amountCents' | 'date' | 'category' | 'description'>,
   existing: Transaction[]
@@ -696,20 +845,16 @@ export interface CashFlowDayPoint {
   reserveFloorCents: number
 }
 
-/**
- * Builds a day-by-day cash-flow projection for the month, incorporating recorded income/expenses
- * AND upcoming scheduled fixed bills on their payment day.
- */
 export function calculateCashFlowForecast(params: {
   yearMonth: string
   transactions: Transaction[]
   fixedExpenses: FixedExpense[]
   config: FinancialConfig
+  referenceDate?: Date
 }): CashFlowDayPoint[] {
-  const { yearMonth, transactions, fixedExpenses, config } = params
+  const { yearMonth, transactions, fixedExpenses, config, referenceDate } = params
   const daysInMonth = getDaysInMonth(yearMonth)
-  const fixedObligations = getFixedObligationsForMonth(fixedExpenses, transactions, yearMonth)
-  const monthTx = transactions.filter(t => t.date.startsWith(yearMonth))
+  const feed = buildUnifiedMovementFeed({ yearMonth, transactions, fixedExpenses, referenceDate })
 
   let runningBalance = 0
   const reserveFloorCents =
@@ -718,19 +863,14 @@ export function calculateCashFlowForecast(params: {
   const points: CashFlowDayPoint[] = []
   for (let day = 1; day <= daysInMonth; day++) {
     const date = `${yearMonth}-${String(day).padStart(2, '0')}`
-    const dayIncome = monthTx
-      .filter(t => t.type === 'income' && t.date === date)
-      .reduce((sum, t) => sum + t.amountCents, 0)
+    const dayIncome = feed
+      .filter(f => f.type === 'income' && f.date === date)
+      .reduce((sum, f) => sum + f.amountCents, 0)
 
-    const dayRecordedExpense = monthTx
-      .filter(t => t.type === 'expense' && t.date === date)
-      .reduce((sum, t) => sum + t.amountCents, 0)
+    const dayExpense = feed
+      .filter(f => f.type === 'expense' && f.date === date)
+      .reduce((sum, f) => sum + f.amountCents, 0)
 
-    const dayUpcomingFixed = fixedObligations.items
-      .filter(i => i.paymentDate === date && i.remainingDueCents > 0)
-      .reduce((sum, i) => sum + i.remainingDueCents, 0)
-
-    const dayExpense = dayRecordedExpense + dayUpcomingFixed
     runningBalance += dayIncome - dayExpense
 
     points.push({
