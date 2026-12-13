@@ -72,6 +72,33 @@ export function saveAiConfig(config: AiCategorizerConfig) {
  * own endpoint and API key configured. The key never leaves the device
  * except in the Authorization header to the endpoint the user chose.
  */
+async function fetchAiWithRetry(url: string, init: RequestInit): Promise<Response> {
+  let lastError: unknown = null
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), 60000)
+    try {
+      const response = await fetch(url, { ...init, signal: controller.signal })
+      if (response.status !== 503 && response.status !== 429) return response
+      lastError = new Error(`La IA respondió ${response.status} (saturada, reintentando)`)
+      if (attempt === 2) return response
+    } catch (error) {
+      lastError = error
+      if (attempt === 2) {
+        throw new Error(
+          error instanceof DOMException && error.name === 'AbortError'
+            ? 'La IA tardó demasiado (60 s). Prueba otra vez.'
+            : 'No se pudo conectar con la IA. Revisa tu conexión y prueba otra vez.'
+        )
+      }
+    } finally {
+      clearTimeout(timer)
+    }
+    await new Promise(resolve => setTimeout(resolve, 2000 * (attempt + 1)))
+  }
+  throw lastError instanceof Error ? lastError : new Error('Error de IA')
+}
+
 export async function categorizeWithAi(
   config: AiCategorizerConfig,
   movements: AiMovementInput[]
@@ -80,7 +107,7 @@ export async function categorizeWithAi(
     throw new Error('Configura endpoint, modelo y clave API de IA')
   }
   const base = config.endpoint.replace(/\/$/, '')
-  const response = await fetch(`${base}/chat/completions`, {
+  const response = await fetchAiWithRetry(`${base}/chat/completions`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -131,7 +158,7 @@ async function chatJson(config: AiCategorizerConfig, system: string, user: strin
     throw new Error('Configura tu clave de IA en Ajustes')
   }
   const base = config.endpoint.replace(/\/$/, '')
-  const response = await fetch(`${base}/chat/completions`, {
+  const response = await fetchAiWithRetry(`${base}/chat/completions`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
