@@ -145,6 +145,35 @@ describe('Importador Fineco', () => {
     )
   })
 
+  it("IN'S Mercato autorizado sin Moneymap es supermercado, no imprevisto", () => {
+    const parsed = parseFinecoRows([
+      {
+        Data_Operazione: '-',
+        Data_Valuta: new Date(2026, 11, 10),
+        Entrate: null,
+        Uscite: -2.19,
+        Descrizione: 'VISA DEBIT',
+        Descrizione_Completa: "IN'S MERCATO - CDC 420",
+        Stato: 'Autorizzato',
+        Moneymap: null
+      },
+      {
+        Data_Operazione: new Date(2026, 11, 12),
+        Data_Valuta: new Date(2026, 11, 12),
+        Entrate: null,
+        Uscite: -30,
+        Descrizione: 'Bonifico Istantaneo',
+        Descrizione_Completa:
+          'Beneficiario: Caballero Tito Luis Miguel IBAN: IT82X3608105100000000004158 Causale: cibo cani',
+        Stato: 'Contabilizzato',
+        Moneymap: 'Altre spese'
+      }
+    ])
+    expect(parsed.movements[0].transaction.category).toBe('supermarket')
+    expect(parsed.movements[1].transaction.category).toBe('pets')
+    expect(parsed.movements[1].transaction.isInternalTransfer).toBe(false)
+  })
+
   it('rechaza un formato desconocido sin tocar nada', () => {
     expect(() => parseFinecoSheet([['foo', 'bar']])).toThrow(/no reconocido/)
   })

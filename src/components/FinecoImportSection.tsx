@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { Landmark, Undo2, Upload } from 'lucide-react'
+import { Landmark, Sparkles, Undo2, Upload } from 'lucide-react'
 import { db } from '../db/database'
 import {
   importFinecoMovements,
@@ -10,6 +10,34 @@ import {
 import { formatMoney } from '../engine/money'
 import { getCategoryLabel } from '../i18n/translations'
 import { FIXED_CATEGORIES, VARIABLE_CATEGORIES, type Language } from '../types/models'
+import {
+  categorizeWithAi,
+  loadAiConfig,
+  saveAiConfig,
+  type AiCategorizerConfig
+} from '../services/aiCategorizer'
+
+const RULES_KEY = 'casa-merchant-rules'
+
+function merchantKey(description: string): string {
+  return description
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toUpperCase()
+    .replace(/[^A-Z0-9]+/g, ' ')
+    .trim()
+    .split(' ')
+    .slice(0, 3)
+    .join(' ')
+}
+
+function loadRules(): Record<string, string> {
+  try {
+    return JSON.parse(localStorage.getItem(RULES_KEY) ?? '{}')
+  } catch {
+    return {}
+  }
+}
 
 interface Props {
   lang: Language
@@ -22,6 +50,8 @@ export function FinecoImportSection({ lang, onToast }: Props) {
   const [overrides, setOverrides] = useState<Record<string, { category: string; isInternalTransfer?: boolean }>>({})
   const [busy, setBusy] = useState(false)
   const [lastBatchId, setLastBatchId] = useState<string | null>(null)
+  const [aiConfig, setAiConfig] = useState<AiCategorizerConfig>(() => loadAiConfig())
+  const [showAiConfig, setShowAiConfig] = useState(false)
 
   const totals = useMemo(() => {
     if (!parsed) return null
@@ -71,6 +101,16 @@ export function FinecoImportSection({ lang, onToast }: Props) {
           }
         }
       }
+      const rules = loadRules()
+      for (const m of result.movements) {
+        const rule = rules[merchantKey(m.transaction.description)]
+        if (rule && m.transaction.externalHash) {
+          suggested[m.transaction.externalHash] = {
+            category: rule,
+            isInternalTransfer: rule === 'transfer'
+          }
+        }
+      }
       setOverrides(suggested)
       setLastBatchId(null)
     } catch (error) {
@@ -104,6 +144,41 @@ export function FinecoImportSection({ lang, onToast }: Props) {
     const removed = await undoFinecoImport(db, lastBatchId)
     setLastBatchId(null)
     onToast(isIt ? `Importazione annullata: ${removed} movimenti rimossi` : `Importación deshecha: ${removed} movimientos eliminados`)
+  }
+
+  async function handleAiReview() {
+    if (!parsed) return
+    saveAiConfig(aiConfig)
+    setBusy(true)
+    try {
+      const inputs = parsed.movements
+        .filter(m => m.transaction.externalHash)
+        .map(m => ({
+          hash: m.transaction.externalHash!,
+          date: m.transaction.date,
+          amountCents: m.transaction.amountCents,
+          type: m.transaction.type,
+          description: m.transaction.description,
+          currentCategory: overrides[m.transaction.externalHash!]?.category ?? m.transaction.category
+        }))
+      const result = await categorizeWithAi(aiConfig, inputs)
+      setOverrides(prev => {
+        const next = { ...prev }
+        for (const [hash, category] of Object.entries(result)) {
+          next[hash] = { category, isInternalTransfer: category === 'transfer' }
+        }
+        return next
+      })
+      onToast(
+        isIt
+          ? `IA: ${Object.keys(result).length} categorie riviste`
+          : `IA: ${Object.keys(result).length} categorías revisadas`
+      )
+    } catch (error) {
+      onToast(error instanceof Error ? error.message : isIt ? 'Errore IA' : 'Error de IA')
+    } finally {
+      setBusy(false)
+    }
   }
 
   const categoryOptions = [...VARIABLE_CATEGORIES, ...FIXED_CATEGORIES, 'transfer', 'other', 'occasional']
@@ -143,6 +218,46 @@ export function FinecoImportSection({ lang, onToast }: Props) {
             {totals.pending > 0 && ` · ${totals.pending} ${isIt ? 'in attesa' : 'pendientes'}`}
           </p>
 
+          <div style={{ marginTop: 10 }}>
+            <button className="secondary full" onClick={() => setShowAiConfig(v => !v)}>
+              <Sparkles size={16} /> {isIt ? 'Revisione categorie con IA' : 'Revisar categorías con IA'}
+            </button>
+            {showAiConfig && (
+              <div style={{ marginTop: 8 }}>
+                <p className="muted-sm">
+                  {isIt
+                    ? 'Opzionale: preset Gemini (endpoint compatibile OpenAI). Incolla la tua chiave API Gemini, salvata solo su questo dispositivo. Premendo il pulsante invii data, importo e descrizione (senza IBAN) a Google.'
+                    : 'Opcional: viene preconfigurado Gemini. Pega tu clave API de Gemini, guardada solo en este dispositivo. Al pulsar el botón envías fecha, importe y descripción (sin IBAN) a Google.'}
+                </p>
+                <input
+                  aria-label="Endpoint IA"
+                  placeholder="https://generativelanguage.googleapis.com/v1beta/openai"
+                  value={aiConfig.endpoint}
+                  onChange={e => setAiConfig(c => ({ ...c, endpoint: e.target.value }))}
+                  style={{ width: '100%', marginTop: 6 }}
+                />
+                <input
+                  aria-label={isIt ? 'Modello IA' : 'Modelo IA'}
+                  placeholder="gemini-2.5-flash"
+                  value={aiConfig.model}
+                  onChange={e => setAiConfig(c => ({ ...c, model: e.target.value }))}
+                  style={{ width: '100%', marginTop: 6 }}
+                />
+                <input
+                  aria-label={isIt ? 'Chiave API IA' : 'Clave API IA'}
+                  type="password"
+                  placeholder={isIt ? 'Chiave API' : 'Clave API'}
+                  value={aiConfig.apiKey}
+                  onChange={e => setAiConfig(c => ({ ...c, apiKey: e.target.value }))}
+                  style={{ width: '100%', marginTop: 6 }}
+                />
+                <button className="primary full" style={{ marginTop: 8 }} onClick={() => void handleAiReview()} disabled={busy}>
+                  <Sparkles size={16} /> {isIt ? 'Chiedi alla IA' : 'Pedir revisión a la IA'}
+                </button>
+              </div>
+            )}
+          </div>
+
           <div style={{ maxHeight: 360, overflowY: 'auto', marginTop: 8 }}>
             {parsed.movements.map(m => {
               const tx = m.transaction
@@ -169,7 +284,16 @@ export function FinecoImportSection({ lang, onToast }: Props) {
                     <select
                       aria-label={isIt ? 'Categoria' : 'Categoría'}
                       value={overrides[hash]?.category ?? tx.category}
-                      onChange={e => setOverrides(prev => ({ ...prev, [hash]: { category: e.target.value, isInternalTransfer: e.target.value === 'transfer' } }))}
+                      onChange={e => {
+                        const category = e.target.value
+                        const rules = loadRules()
+                        rules[merchantKey(tx.description)] = category
+                        localStorage.setItem(RULES_KEY, JSON.stringify(rules))
+                        setOverrides(prev => ({
+                          ...prev,
+                          [hash]: { category, isInternalTransfer: category === 'transfer' }
+                        }))
+                      }}
                       style={{ marginTop: 4, maxWidth: '100%' }}
                     >
                       {categoryOptions.map(category => (
