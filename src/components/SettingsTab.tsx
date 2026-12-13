@@ -21,6 +21,7 @@ import {
 } from '../engine/backup'
 import type { FinancialConfig, Language } from '../types/models'
 import { FinecoImportSection } from './FinecoImportSection'
+import { AiSettingsSection } from './AiSettingsSection'
 
 interface SettingsTabProps {
   config: FinancialConfig
@@ -189,6 +190,8 @@ export function SettingsTab({ config, onToast }: SettingsTabProps) {
           </label>
         </div>
       </section>
+
+      <AiSettingsSection lang={lang} onToast={onToast} />
 
       <FinecoImportSection lang={lang} onToast={onToast} />
 
