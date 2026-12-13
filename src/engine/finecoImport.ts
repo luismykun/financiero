@@ -108,7 +108,10 @@ function merchantCategory(description: string, operation: string): string | unde
   const text = normalize(`${operation} ${description}`)
   if (/NETFLIX|SPOTIFY|AMAZON PRIME|DISNEY|HBO|YOUTUBE/.test(text)) return 'subscriptions'
   if (/ENI PLENITUDE|PLENITUDE|A2A|IREN|ENEL/.test(text)) return 'electricity'
-  if (/ESSELUNGA|TOSANO|LIDL|COOP|CONAD|CARREFOUR|EUROSPIN|ALDI/.test(text)) return 'supermarket'
+  if (/ESSELUNGA|TOSANO|LIDL|COOP|CONAD|CARREFOUR|EUROSPIN|ALDI|IN S MERCATO|PENNY|MD DISCOUNT|D PIU|IPER|BENNET|FAMILA|PAM|DESPAR|SIGMA|CRAI|DEC0|TODIS|MAURYS|ACQUA E SAPONE|TIGOTA/.test(text)) return 'supermarket'
+  if (/CIBO CANI|CANI|VETERINARI/.test(text)) return 'pets'
+  if (/PREVIDENZA|FONDO PENSIONE/.test(text)) return 'savings'
+  if (/MUTUO/.test(text)) return 'loans'
   if (/CANONE|IMPOSTA BOLLO/.test(text)) return 'other_fixed'
   if (/FARMACIA|CLINICA|DENTISTA/.test(text)) return 'health'
   if (/MCDONALD|MC DONALD|BURGER|PIZZA|RISTORANTE|TRATTORIA/.test(text)) return 'restaurants'
@@ -158,12 +161,16 @@ export function parseFinecoRows(rows: FinecoRow[], now = Date.now()): FinecoPars
     const ibanMatch = String(row.Descrizione_Completa ?? '').match(/\bIT\d{2}[A-Z][0-9A-Z]{10,}\b/i)
     const destinationLast4 = ibanMatch ? ibanMatch[0].slice(-4) : undefined
 
+    const causaleCategory = /CAUSALE (CIBO CANI|PREVIDENZA|MUTUO)/.test(normalize(description))
+      ? merchantCategory(description, operation)
+      : undefined
     const category =
-      internalKind !== 'none'
+      causaleCategory ??
+      (internalKind !== 'none'
         ? 'transfer'
         : (merchantCategory(description, operation) ??
           (moneymap ? MONEYMAP_CATEGORY[moneymap] : undefined) ??
-          (type === 'income' ? 'other' : 'unexpected'))
+          (type === 'income' ? 'other' : 'unexpected')))
 
     const baseHash = finecoHash([
       date,
@@ -197,7 +204,7 @@ export function parseFinecoRows(rows: FinecoRow[], now = Date.now()): FinecoPars
         source: 'fineco',
         externalHash,
         rawDescription: description,
-        isInternalTransfer: internalKind !== 'none',
+        isInternalTransfer: internalKind !== 'none' && !causaleCategory,
         createdAt: now
       }
     })
