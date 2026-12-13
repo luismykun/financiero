@@ -66,7 +66,7 @@ export function AiSettingsSection({ lang, onToast }: Props) {
       <div className="two-col" style={{ marginTop: 8 }}>
         <input
           aria-label={isIt ? 'Modello IA' : 'Modelo IA'}
-          placeholder="gemini-2.5-flash"
+          placeholder="gemini-3.8-flash"
           value={config.model}
           onChange={e => update({ model: e.target.value })}
         />

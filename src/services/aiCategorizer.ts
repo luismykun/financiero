@@ -43,13 +43,20 @@ const STORAGE_KEY = 'casa-ai-categorizer'
 export function loadAiConfig(): AiCategorizerConfig {
   try {
     const raw = localStorage.getItem(STORAGE_KEY)
-    if (raw) return { endpoint: '', model: '', apiKey: '', ...JSON.parse(raw) }
+    if (raw) {
+      const saved = { endpoint: '', model: '', apiKey: '', ...JSON.parse(raw) }
+      // Modelos retirados o sin acceso en proyectos nuevos: migrar al actual
+      if (saved.model === 'gemini-2.5-flash' || saved.model === 'gemini-2.0-flash') {
+        saved.model = 'gemini-3.8-flash'
+      }
+      return saved
+    }
   } catch {
     // ignore corrupted local config
   }
   return {
     endpoint: 'https://generativelanguage.googleapis.com/v1beta/openai',
-    model: 'gemini-2.5-flash',
+    model: 'gemini-3.8-flash',
     apiKey: ''
   }
 }
@@ -101,7 +108,8 @@ export async function categorizeWithAi(
     })
   })
   if (!response.ok) {
-    throw new Error(`La IA respondió ${response.status}`)
+    const detail = await response.text().catch(() => '')
+    throw new Error(`La IA respondió ${response.status}${detail ? `: ${detail.slice(0, 180)}` : ''}`)
   }
   const data = await response.json()
   const content = data?.choices?.[0]?.message?.content
@@ -139,7 +147,10 @@ async function chatJson(config: AiCategorizerConfig, system: string, user: strin
       ]
     })
   })
-  if (!response.ok) throw new Error(`La IA respondió ${response.status}`)
+  if (!response.ok) {
+    const detail = await response.text().catch(() => '')
+    throw new Error(`La IA respondió ${response.status}${detail ? `: ${detail.slice(0, 180)}` : ''}`)
+  }
   const data = await response.json()
   const content = data?.choices?.[0]?.message?.content
   if (typeof content !== 'string') throw new Error('Respuesta de IA no válida')
