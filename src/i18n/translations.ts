@@ -19,6 +19,7 @@ const VARIABLE_LABELS: Record<Language, Record<VariableCategory, string>> = {
     entertainment: 'Ocio y suscripciones',
     health: 'Salud y farmacia',
     unexpected: 'Imprevistos',
+    pets: 'Perros / mascotas',
     savings: 'Ahorro'
   },
   it: {
@@ -30,6 +31,7 @@ const VARIABLE_LABELS: Record<Language, Record<VariableCategory, string>> = {
     entertainment: 'Tempo libero',
     health: 'Salute e farmacia',
     unexpected: 'Imprevisti',
+    pets: 'Cani / animali',
     savings: 'Risparmio'
   }
 }
@@ -93,6 +95,8 @@ const CATEGORY_VISUALS: Record<string, CategoryVisual> = {
   entertainment: { emoji: '🎬', color: '#8b5cf6', bg: 'rgba(139, 92, 246, 0.16)' },
   health: { emoji: '💊', color: '#06b6d4', bg: 'rgba(6, 182, 212, 0.16)' },
   unexpected: { emoji: '⚡', color: '#ef4444', bg: 'rgba(239, 68, 68, 0.16)' },
+  pets: { emoji: '🐕', color: '#f59e0b', bg: 'rgba(245, 158, 11, 0.16)' },
+  transfer: { emoji: '↔️', color: '#94a3b8', bg: 'rgba(148, 163, 184, 0.16)' },
   savings: { emoji: '🐷', color: '#22c55e', bg: 'rgba(34, 197, 94, 0.16)' },
   rent_mortgage: { emoji: '🏦', color: '#6366f1', bg: 'rgba(99, 102, 241, 0.18)' },
   electricity: { emoji: '💡', color: '#eab308', bg: 'rgba(234, 179, 8, 0.16)' },
@@ -156,6 +160,7 @@ const OPERATION_LABELS: Record<Language, Record<MaintenanceOperationType, string
 }
 
 export function getCategoryLabel(category: string, lang: Language = 'es'): string {
+  if (category === 'transfer') return lang === 'it' ? 'Trasferimento tra conti' : 'Transferencia entre cuentas'
   if (category in VARIABLE_LABELS[lang]) {
     return VARIABLE_LABELS[lang][category as VariableCategory]
   }

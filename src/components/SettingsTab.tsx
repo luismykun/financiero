@@ -20,6 +20,7 @@ import {
   validateBackupPayload
 } from '../engine/backup'
 import type { FinancialConfig, Language } from '../types/models'
+import { FinecoImportSection } from './FinecoImportSection'
 
 interface SettingsTabProps {
   config: FinancialConfig
@@ -188,6 +189,8 @@ export function SettingsTab({ config, onToast }: SettingsTabProps) {
           </label>
         </div>
       </section>
+
+      <FinecoImportSection lang={lang} onToast={onToast} />
 
       {/* Isolated Demo Mode */}
       <section className="card">
