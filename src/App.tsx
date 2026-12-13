@@ -31,6 +31,7 @@ import { BudgetTab } from './components/BudgetTab'
 import { HouseTab, type HouseSection } from './components/HouseTab'
 import { SettingsTab } from './components/SettingsTab'
 import { UnifiedEntryModal } from './components/QuickModals'
+import { processAiQueue } from './services/aiQueue'
 
 type MainTab = 'home' | 'finance' | 'budget' | 'house' | 'settings'
 
@@ -49,11 +50,29 @@ export default function App() {
 
   useEffect(() => {
     void ensureDefaultConfig(db)
-    const onOnline = () => setOffline(false)
+    const runAiQueue = () => {
+      void processAiQueue().then(updated => {
+        if (updated > 0) {
+          setToast(`IA: ${updated} categorías revisadas automáticamente`)
+        }
+      })
+    }
+    runAiQueue()
+    const aiTimer = setInterval(runAiQueue, 5 * 60 * 1000)
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') runAiQueue()
+    }
+    document.addEventListener('visibilitychange', onVisible)
+    const onOnline = () => {
+      setOffline(false)
+      runAiQueue()
+    }
     const onOffline = () => setOffline(true)
     window.addEventListener('online', onOnline)
     window.addEventListener('offline', onOffline)
     return () => {
+      clearInterval(aiTimer)
+      document.removeEventListener('visibilitychange', onVisible)
       window.removeEventListener('online', onOnline)
       window.removeEventListener('offline', onOffline)
     }

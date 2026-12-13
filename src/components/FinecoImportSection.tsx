@@ -11,6 +11,7 @@ import { formatMoney } from '../engine/money'
 import { getCategoryLabel } from '../i18n/translations'
 import { FIXED_CATEGORIES, VARIABLE_CATEGORIES, type Language } from '../types/models'
 import { categorizeWithAi, loadAiConfig } from '../services/aiCategorizer'
+import { enqueueCategorize, requestFinanceAnalysis } from '../services/aiQueue'
 
 const RULES_KEY = 'casa-merchant-rules'
 
@@ -45,6 +46,7 @@ export function FinecoImportSection({ lang, onToast }: Props) {
   const [overrides, setOverrides] = useState<Record<string, { category: string; isInternalTransfer?: boolean }>>({})
   const [busy, setBusy] = useState(false)
   const [lastBatchId, setLastBatchId] = useState<string | null>(null)
+  const [aiStatus, setAiStatus] = useState<'idle' | 'running' | 'done' | 'pending'>('idle')
 
   const totals = useMemo(() => {
     if (!parsed) return null
@@ -119,6 +121,7 @@ export function FinecoImportSection({ lang, onToast }: Props) {
     try {
       const result = await importFinecoMovements(db, parsed, overrides)
       setLastBatchId(result.batchId)
+      requestFinanceAnalysis()
       setParsed(null)
       onToast(
         isIt
@@ -137,41 +140,6 @@ export function FinecoImportSection({ lang, onToast }: Props) {
     const removed = await undoFinecoImport(db, lastBatchId)
     setLastBatchId(null)
     onToast(isIt ? `Importazione annullata: ${removed} movimenti rimossi` : `Importación deshecha: ${removed} movimientos eliminados`)
-  }
-
-  async function handleAiReview() {
-    if (!parsed) return
-    const aiConfig = loadAiConfig()
-    setBusy(true)
-    try {
-      const inputs = parsed.movements
-        .filter(m => m.transaction.externalHash)
-        .map(m => ({
-          hash: m.transaction.externalHash!,
-          date: m.transaction.date,
-          amountCents: m.transaction.amountCents,
-          type: m.transaction.type,
-          description: m.transaction.description,
-          currentCategory: overrides[m.transaction.externalHash!]?.category ?? m.transaction.category
-        }))
-      const result = await categorizeWithAi(aiConfig, inputs)
-      setOverrides(prev => {
-        const next = { ...prev }
-        for (const [hash, category] of Object.entries(result)) {
-          next[hash] = { category, isInternalTransfer: category === 'transfer' }
-        }
-        return next
-      })
-      onToast(
-        isIt
-          ? `IA: ${Object.keys(result).length} categorie riviste`
-          : `IA: ${Object.keys(result).length} categorías revisadas`
-      )
-    } catch (error) {
-      onToast(error instanceof Error ? error.message : isIt ? 'Errore IA' : 'Error de IA')
-    } finally {
-      setBusy(false)
-    }
   }
 
   const categoryOptions = [...VARIABLE_CATEGORIES, ...FIXED_CATEGORIES, 'transfer', 'other', 'occasional']
@@ -211,13 +179,23 @@ export function FinecoImportSection({ lang, onToast }: Props) {
             {totals.pending > 0 && ` · ${totals.pending} ${isIt ? 'in attesa' : 'pendientes'}`}
           </p>
 
-          <button className="secondary full" style={{ marginTop: 10 }} onClick={() => void handleAiReview()} disabled={busy}>
-            <Sparkles size={16} /> {isIt ? 'Revisione categorie con IA (Gemini)' : 'Revisar categorías con IA (Gemini)'}
-          </button>
-          <p className="muted-sm" style={{ marginTop: 4 }}>
-            {isIt
-              ? 'Usa la chiave IA configurata in Impostazioni. Invia data, importo e descrizione senza IBAN.'
-              : 'Usa la clave de IA configurada en Ajustes. Envía fecha, importe y descripción sin IBAN.'}
+          <p className="muted-sm" style={{ marginTop: 10 }}>
+            <Sparkles size={14} />{' '}
+            {aiStatus === 'running'
+              ? isIt
+                ? 'IA sta rivedendo le categorie…'
+                : 'La IA está revisando las categorías…'
+              : aiStatus === 'done'
+                ? isIt
+                  ? 'Categorie riviste dalla IA. Puoi correggere quelle che vuoi.'
+                  : 'Categorías revisadas por la IA. Puedes corregir las que quieras.'
+                : aiStatus === 'pending'
+                  ? isIt
+                    ? 'Modelli IA saturati: la revisione resta in standby e si applicherà da sola appena possibile, anche dopo l’importazione.'
+                    : 'Modelos IA saturados: la revisión queda en standby y se aplicará sola en cuanto se pueda, incluso después de importar.'
+                  : isIt
+                    ? 'Configura la chiave IA in Impostazioni e le categorie si rivedono da sole a ogni importazione.'
+                    : 'Configura la clave de IA en Ajustes y las categorías se revisan solas en cada importación.'}
           </p>
 
           <div style={{ maxHeight: 360, overflowY: 'auto', marginTop: 8 }}>

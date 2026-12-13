@@ -7,6 +7,7 @@ import {
   type AiCategorizerConfig
 } from '../services/aiCategorizer'
 import type { Language } from '../types/models'
+import { pendingAiJobs } from '../services/aiQueue'
 
 interface Props {
   lang: Language
@@ -23,6 +24,7 @@ export function AiSettingsSection({ lang, onToast }: Props) {
   const [config, setConfig] = useState<AiCategorizerConfig>(() => loadAiConfig())
   const [busy, setBusy] = useState(false)
   const configured = Boolean(config.apiKey.trim())
+  const pending = pendingAiJobs()
 
   function update(patch: Partial<AiCategorizerConfig>) {
     setConfig(prev => {
@@ -74,6 +76,13 @@ export function AiSettingsSection({ lang, onToast }: Props) {
           {busy ? (isIt ? 'Prova…' : 'Probando…') : isIt ? 'Prova connessione' : 'Probar conexión'}
         </button>
       </div>
+      {pending > 0 && (
+        <p className="muted-sm" style={{ marginTop: 8 }}>
+          {isIt
+            ? `${pending} revisione IA in standby: si applicherà da sola appena un modello risponde.`
+            : `${pending} revisión IA en standby: se aplicará sola en cuanto un modelo responda.`}
+        </p>
+      )}
       <details style={{ marginTop: 8 }}>
         <summary className="muted-sm">{isIt ? 'Endpoint avanzato' : 'Endpoint avanzado'}</summary>
         <input
