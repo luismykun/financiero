@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { PiggyBank, Sparkles } from 'lucide-react'
 import { formatMoney } from '../engine/money'
 import {
@@ -7,6 +7,12 @@ import {
   type AiFinanceAnalysis
 } from '../services/aiCategorizer'
 import type { Language, Transaction } from '../types/models'
+import {
+  clearFinanceAnalysisRequest,
+  financeAnalysisRequestedAt
+} from '../services/aiQueue'
+
+const CACHE_KEY = 'casa-ai-finance-analysis'
 
 interface Props {
   lang: Language
@@ -17,8 +23,35 @@ interface Props {
 
 export function AiFinanceSection({ lang, transactions, fixedMonthlyCents, onToast }: Props) {
   const isIt = lang === 'it'
-  const [analysis, setAnalysis] = useState<AiFinanceAnalysis | null>(null)
+  const [analysis, setAnalysis] = useState<AiFinanceAnalysis | null>(() => {
+    try {
+      const cached = JSON.parse(localStorage.getItem(CACHE_KEY) ?? 'null')
+      return cached?.analysis ?? null
+    } catch {
+      return null
+    }
+  })
   const [busy, setBusy] = useState(false)
+  const autoRan = useRef(false)
+
+  // Proactivo: tras importar movimientos o si el análisis tiene más de
+  // una semana, se regenera solo al abrir Movimientos.
+  useEffect(() => {
+    if (autoRan.current || transactions.length === 0 || !loadAiConfig().apiKey) return
+    let cachedAt = 0
+    try {
+      cachedAt = JSON.parse(localStorage.getItem(CACHE_KEY) ?? 'null')?.at ?? 0
+    } catch {
+      cachedAt = 0
+    }
+    const requested = financeAnalysisRequestedAt()
+    const stale = Date.now() - cachedAt > 7 * 24 * 60 * 60 * 1000
+    if (requested > cachedAt || stale) {
+      autoRan.current = true
+      void handleAnalyze()
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [transactions.length])
 
   async function handleAnalyze() {
     setBusy(true)
@@ -56,9 +89,14 @@ export function AiFinanceSection({ lang, transactions, fixedMonthlyCents, onToas
               .slice(0, 15)
           }
         })
-      setAnalysis(
-        await analyzeFinancesWithAi(loadAiConfig(), { lang, months, fixedMonthlyCents })
-      )
+      const result = await analyzeFinancesWithAi(loadAiConfig(), {
+        lang,
+        months,
+        fixedMonthlyCents
+      })
+      setAnalysis(result)
+      localStorage.setItem(CACHE_KEY, JSON.stringify({ at: Date.now(), analysis: result }))
+      clearFinanceAnalysisRequest()
     } catch (error) {
       onToast(
         error instanceof Error
@@ -79,19 +117,23 @@ export function AiFinanceSection({ lang, transactions, fixedMonthlyCents, onToas
         {isIt ? 'Analisi IA: dove puoi risparmiare' : 'Análisis IA: dónde puedes ahorrar'}
       </h2>
       <p className="muted-sm">
-        {isIt
-          ? 'Gemini analizza i tuoi ultimi 3 mesi aggregati per categoria e negozio e propone risparmi concreti. Non si invia la lista completa dei movimenti.'
-          : 'Gemini analiza tus últimos 3 meses agregados por categoría y comercio y propone ahorros concretos. No se envía la lista completa de movimientos.'}
+        {busy
+          ? isIt
+            ? 'Gemini sta analizzando i tuoi gastos…'
+            : 'Gemini está analizando tus gastos…'
+          : isIt
+            ? 'Si aggiorna da solo dopo ogni importazione. Analizza gli ultimi 3 mesi per categoria e negozio.'
+            : 'Se actualiza solo después de cada importación. Analiza tus últimos 3 meses por categoría y comercio.'}
       </p>
       <button className="primary full" onClick={() => void handleAnalyze()} disabled={busy}>
         <Sparkles size={16} />{' '}
         {busy
           ? isIt
-            ? 'Gemini sta analizzando…'
-            : 'Gemini está analizando…'
+            ? 'Analizzando…'
+            : 'Analizando…'
           : isIt
-            ? 'Analizza i miei gastos con IA'
-            : 'Analizar mis gastos con IA'}
+            ? 'Aggiorna analisi ora'
+            : 'Actualizar análisis ahora'}
       </button>
       {analysis && (
         <div style={{ marginTop: 12 }}>

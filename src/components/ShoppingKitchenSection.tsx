@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   Check,
   ChefHat,
@@ -24,6 +24,13 @@ import type {
   ShoppingSection
 } from '../types/models'
 
+function currentWeekKey(): string {
+  const now = new Date()
+  const monday = new Date(now)
+  monday.setDate(now.getDate() - ((now.getDay() + 6) % 7))
+  return monday.toISOString().slice(0, 10)
+}
+
 interface ShoppingKitchenSectionProps {
   lang: Language
   foodBudgetRemainingCents: number
@@ -47,8 +54,24 @@ export function ShoppingKitchenSection({
   const [unit, setUnit] = useState('ud')
   const [price, setPrice] = useState('')
   const [section, setSection] = useState<ShoppingSection>('fresh')
-  const [aiPlan, setAiPlan] = useState<AiKitchenPlan | null>(null)
+  const [aiPlan, setAiPlan] = useState<AiKitchenPlan | null>(() => {
+    try {
+      const cached = JSON.parse(localStorage.getItem('casa-ai-kitchen-plan') ?? 'null')
+      return cached?.week === currentWeekKey() ? cached.plan : null
+    } catch {
+      return null
+    }
+  })
   const [aiBusy, setAiBusy] = useState(false)
+  const aiAutoRan = useRef(false)
+
+  // Proactivo: si no hay menú de esta semana y hay clave IA, se crea solo.
+  useEffect(() => {
+    if (aiAutoRan.current || aiPlan || !loadAiConfig().apiKey) return
+    aiAutoRan.current = true
+    void handleAiPlan()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   const advisor = useMemo(
     () => buildLocalKitchenSnapshot(inventory, shoppingList, lang),
@@ -133,6 +156,10 @@ export function ShoppingKitchenSection({
         existingShopping: shoppingList.map(i => i.name)
       })
       setAiPlan(plan)
+      localStorage.setItem(
+        'casa-ai-kitchen-plan',
+        JSON.stringify({ week: currentWeekKey(), plan })
+      )
     } catch (error) {
       onToast(
         error instanceof Error
