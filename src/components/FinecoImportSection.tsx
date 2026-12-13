@@ -10,12 +10,7 @@ import {
 import { formatMoney } from '../engine/money'
 import { getCategoryLabel } from '../i18n/translations'
 import { FIXED_CATEGORIES, VARIABLE_CATEGORIES, type Language } from '../types/models'
-import {
-  categorizeWithAi,
-  loadAiConfig,
-  saveAiConfig,
-  type AiCategorizerConfig
-} from '../services/aiCategorizer'
+import { categorizeWithAi, loadAiConfig } from '../services/aiCategorizer'
 
 const RULES_KEY = 'casa-merchant-rules'
 
@@ -50,8 +45,6 @@ export function FinecoImportSection({ lang, onToast }: Props) {
   const [overrides, setOverrides] = useState<Record<string, { category: string; isInternalTransfer?: boolean }>>({})
   const [busy, setBusy] = useState(false)
   const [lastBatchId, setLastBatchId] = useState<string | null>(null)
-  const [aiConfig, setAiConfig] = useState<AiCategorizerConfig>(() => loadAiConfig())
-  const [showAiConfig, setShowAiConfig] = useState(false)
 
   const totals = useMemo(() => {
     if (!parsed) return null
@@ -148,7 +141,7 @@ export function FinecoImportSection({ lang, onToast }: Props) {
 
   async function handleAiReview() {
     if (!parsed) return
-    saveAiConfig(aiConfig)
+    const aiConfig = loadAiConfig()
     setBusy(true)
     try {
       const inputs = parsed.movements
@@ -218,45 +211,14 @@ export function FinecoImportSection({ lang, onToast }: Props) {
             {totals.pending > 0 && ` · ${totals.pending} ${isIt ? 'in attesa' : 'pendientes'}`}
           </p>
 
-          <div style={{ marginTop: 10 }}>
-            <button className="secondary full" onClick={() => setShowAiConfig(v => !v)}>
-              <Sparkles size={16} /> {isIt ? 'Revisione categorie con IA' : 'Revisar categorías con IA'}
-            </button>
-            {showAiConfig && (
-              <div style={{ marginTop: 8 }}>
-                <p className="muted-sm">
-                  {isIt
-                    ? 'Opzionale: preset Gemini (endpoint compatibile OpenAI). Incolla la tua chiave API Gemini, salvata solo su questo dispositivo. Premendo il pulsante invii data, importo e descrizione (senza IBAN) a Google.'
-                    : 'Opcional: viene preconfigurado Gemini. Pega tu clave API de Gemini, guardada solo en este dispositivo. Al pulsar el botón envías fecha, importe y descripción (sin IBAN) a Google.'}
-                </p>
-                <input
-                  aria-label="Endpoint IA"
-                  placeholder="https://generativelanguage.googleapis.com/v1beta/openai"
-                  value={aiConfig.endpoint}
-                  onChange={e => setAiConfig(c => ({ ...c, endpoint: e.target.value }))}
-                  style={{ width: '100%', marginTop: 6 }}
-                />
-                <input
-                  aria-label={isIt ? 'Modello IA' : 'Modelo IA'}
-                  placeholder="gemini-2.5-flash"
-                  value={aiConfig.model}
-                  onChange={e => setAiConfig(c => ({ ...c, model: e.target.value }))}
-                  style={{ width: '100%', marginTop: 6 }}
-                />
-                <input
-                  aria-label={isIt ? 'Chiave API IA' : 'Clave API IA'}
-                  type="password"
-                  placeholder={isIt ? 'Chiave API' : 'Clave API'}
-                  value={aiConfig.apiKey}
-                  onChange={e => setAiConfig(c => ({ ...c, apiKey: e.target.value }))}
-                  style={{ width: '100%', marginTop: 6 }}
-                />
-                <button className="primary full" style={{ marginTop: 8 }} onClick={() => void handleAiReview()} disabled={busy}>
-                  <Sparkles size={16} /> {isIt ? 'Chiedi alla IA' : 'Pedir revisión a la IA'}
-                </button>
-              </div>
-            )}
-          </div>
+          <button className="secondary full" style={{ marginTop: 10 }} onClick={() => void handleAiReview()} disabled={busy}>
+            <Sparkles size={16} /> {isIt ? 'Revisione categorie con IA (Gemini)' : 'Revisar categorías con IA (Gemini)'}
+          </button>
+          <p className="muted-sm" style={{ marginTop: 4 }}>
+            {isIt
+              ? 'Usa la chiave IA configurata in Impostazioni. Invia data, importo e descrizione senza IBAN.'
+              : 'Usa la clave de IA configurada en Ajustes. Envía fecha, importe y descripción sin IBAN.'}
+          </p>
 
           <div style={{ maxHeight: 360, overflowY: 'auto', marginTop: 8 }}>
             {parsed.movements.map(m => {

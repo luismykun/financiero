@@ -12,6 +12,11 @@ import {
 import { db } from '../db/database'
 import { formatMoney, parseAmountToCents } from '../engine/money'
 import { buildLocalKitchenSnapshot } from '../services/aiKitchenAdvisor'
+import {
+  generateKitchenPlan,
+  loadAiConfig,
+  type AiKitchenPlan
+} from '../services/aiCategorizer'
 import type {
   InventoryItem,
   Language,
@@ -42,6 +47,8 @@ export function ShoppingKitchenSection({
   const [unit, setUnit] = useState('ud')
   const [price, setPrice] = useState('')
   const [section, setSection] = useState<ShoppingSection>('fresh')
+  const [aiPlan, setAiPlan] = useState<AiKitchenPlan | null>(null)
+  const [aiBusy, setAiBusy] = useState(false)
 
   const advisor = useMemo(
     () => buildLocalKitchenSnapshot(inventory, shoppingList, lang),
@@ -113,6 +120,47 @@ export function ShoppingKitchenSection({
       isIt
         ? `Ingredienti per "${mealTitle}" aggiunti alla lista`
         : `Ingredientes para "${mealTitle}" añadidos a la compra`
+    )
+  }
+
+  async function handleAiPlan() {
+    setAiBusy(true)
+    try {
+      const plan = await generateKitchenPlan(loadAiConfig(), {
+        lang,
+        pantry: inventory.map(i => ({ name: i.name, quantity: i.quantity, unit: i.unit })),
+        foodBudgetRemainingCents,
+        existingShopping: shoppingList.map(i => i.name)
+      })
+      setAiPlan(plan)
+    } catch (error) {
+      onToast(
+        error instanceof Error
+          ? error.message
+          : isIt
+            ? 'Errore IA: controlla la chiave in Impostazioni'
+            : 'Error de IA: revisa la clave en Ajustes'
+      )
+    } finally {
+      setAiBusy(false)
+    }
+  }
+
+  async function addAiShoppingList() {
+    if (!aiPlan || aiPlan.shoppingList.length === 0) return
+    const now = Date.now()
+    await db.shoppingList.bulkAdd(
+      aiPlan.shoppingList.map(item => ({
+        ...item,
+        checked: false,
+        marketSource: isIt ? 'Stima IA Gemini' : 'Estimación IA Gemini',
+        createdAt: now
+      }))
+    )
+    onToast(
+      isIt
+        ? `${aiPlan.shoppingList.length} prodotti aggiunti dalla IA`
+        : `${aiPlan.shoppingList.length} productos añadidos por la IA`
     )
   }
 
@@ -326,14 +374,64 @@ export function ShoppingKitchenSection({
             {isIt ? 'Piatti del giorno & Prezzi Mercato' : 'Platos sugeridos & Precios de Mercado'}
           </h2>
           <span className="ai-ready-pill">
-            <Sparkles size={12} /> {isIt ? 'Pronto per IA esterna' : 'Preparado para IA externa'}
+            <Sparkles size={12} /> Gemini
           </span>
         </div>
         <p className="muted-sm">
           {isIt
-            ? 'Base già predisposta per collegare un’IA esterna con prezzi reali dei supermercati e menù giornalieri basati sul tuo budget.'
-            : 'Arquitectura lista para conectar más adelante IA externa con precios actuales de supermercado y menú diario ajustado a tu presupuesto.'}
+            ? 'Con la chiave IA di Impostazioni, Gemini crea il menù della settimana con la tua dispensa e il budget rimasto, più la lista della spesa. I prezzi sono stime di supermercato italiano, non prezzi live.'
+            : 'Con la clave de IA de Ajustes, Gemini crea el menú de la semana con tu despensa y el presupuesto que te queda, más la lista de la compra. Los precios son estimaciones de supermercado italiano, no precios en vivo.'}
         </p>
+        <button className="primary full" onClick={() => void handleAiPlan()} disabled={aiBusy}>
+          <Sparkles size={16} />{' '}
+          {aiBusy
+            ? isIt
+              ? 'Gemini sta pensando…'
+              : 'Gemini está pensando…'
+            : isIt
+              ? 'Crea menù settimanale con IA'
+              : 'Crear menú semanal con IA'}
+        </button>
+
+        {aiPlan && (
+          <div style={{ marginTop: 12 }}>
+            {aiPlan.notes && <p className="muted-sm">{aiPlan.notes}</p>}
+            <div className="meal-grid">
+              {aiPlan.meals.map((meal, idx) => (
+                <article className="meal-card" key={idx}>
+                  <div className="meal-head">
+                    <b>
+                      {meal.day} · 🍽️ {meal.title}
+                    </b>
+                    <span className="pill-subtle">
+                      ~{formatMoney(meal.estimatedCostPerServingCents, lang)}/rac.
+                    </span>
+                  </div>
+                  <small className="meal-meta">
+                    <Clock size={12} /> {meal.prepMinutes} min
+                    {meal.usesPantryItems.length > 0 &&
+                      ` · ${isIt ? 'Usa dispensa' : 'Usa despensa'}: ${meal.usesPantryItems.join(', ')}`}
+                  </small>
+                  <div className="meal-missing">
+                    {meal.missingIngredients.map((ing, i) => (
+                      <span key={i} className="ing-tag">
+                        + {ing.name} ({formatMoney(ing.estimatedCents, lang)})
+                      </span>
+                    ))}
+                  </div>
+                </article>
+              ))}
+            </div>
+            {aiPlan.shoppingList.length > 0 && (
+              <button className="secondary full" style={{ marginTop: 10 }} onClick={() => void addAiShoppingList()}>
+                <Plus size={14} />{' '}
+                {isIt
+                  ? `Aggiungi lista IA alla spesa (${aiPlan.shoppingList.length} prodotti, ~${formatMoney(aiPlan.estimatedTotalCents, lang)})`
+                  : `Añadir lista IA a la compra (${aiPlan.shoppingList.length} productos, ~${formatMoney(aiPlan.estimatedTotalCents, lang)})`}
+              </button>
+            )}
+          </div>
+        )}
 
         <div className="meal-grid">
           {advisor.sampleMealIdeas.map(meal => (
