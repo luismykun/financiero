@@ -225,3 +225,59 @@ export async function generateKitchenPlan(
     notes: String(parsed.notes ?? '')
   }
 }
+
+export interface AiFinanceAnalysis {
+  summary: string
+  savingsOpportunities: Array<{
+    title: string
+    detail: string
+    estimatedMonthlySavingCents: number
+  }>
+  warnings: string[]
+  suggestedBudgetAdjustments: Array<{ category: string; suggestion: string }>
+}
+
+/**
+ * Savings analysis over aggregated spending (categories and top merchants
+ * per month). The app sends aggregates, not the full movement list.
+ */
+export async function analyzeFinancesWithAi(
+  config: AiCategorizerConfig,
+  input: {
+    lang: 'es' | 'it'
+    months: Array<{
+      yearMonth: string
+      incomeCents: number
+      expenseByCategory: Record<string, number>
+      topMerchants: Array<{ name: string; totalCents: number; count: number }>
+    }>
+    fixedMonthlyCents: number
+  }
+): Promise<AiFinanceAnalysis> {
+  const parsed = (await chatJson(
+    config,
+    'Eres el analista financiero de un hogar en Italia. Analiza los gastos agregados por categoría y comercio, ' +
+      'detecta dónde se puede ahorrar de verdad (suscripciones, restaurantes, compras repetidas, recibos que suben) ' +
+      'y propón acciones concretas con ahorro mensual estimado en céntimos. No inventes datos que no estén en la entrada. ' +
+      'Responde solo JSON: {"summary":"...","savingsOpportunities":[{"title":"...","detail":"...","estimatedMonthlySavingCents":0}],' +
+      '"warnings":["..."],"suggestedBudgetAdjustments":[{"category":"...","suggestion":"..."}]}',
+    JSON.stringify(input)
+  )) as Partial<AiFinanceAnalysis>
+  return {
+    summary: String(parsed.summary ?? ''),
+    savingsOpportunities: Array.isArray(parsed.savingsOpportunities)
+      ? parsed.savingsOpportunities.map(o => ({
+          title: String(o.title ?? ''),
+          detail: String(o.detail ?? ''),
+          estimatedMonthlySavingCents: Number(o.estimatedMonthlySavingCents) || 0
+        }))
+      : [],
+    warnings: Array.isArray(parsed.warnings) ? parsed.warnings.map(String) : [],
+    suggestedBudgetAdjustments: Array.isArray(parsed.suggestedBudgetAdjustments)
+      ? parsed.suggestedBudgetAdjustments.map(a => ({
+          category: String(a.category ?? ''),
+          suggestion: String(a.suggestion ?? '')
+        }))
+      : []
+  }
+}

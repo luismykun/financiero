@@ -28,6 +28,7 @@ import {
   tr
 } from '../i18n/translations'
 import type { FixedExpense, Language, Transaction } from '../types/models'
+import { AiFinanceSection } from './AiFinanceSection'
 
 interface FinanceTabProps {
   lang: Language
@@ -147,6 +148,13 @@ export function FinanceTab({
           <ChevronRight size={18} />
         </button>
       </div>
+
+      <AiFinanceSection
+        lang={lang}
+        transactions={transactions}
+        fixedMonthlyCents={monthlyRecurringTotal}
+        onToast={onToast}
+      />
 
       <div className="segmented">
         <button className={subTab === 'feed' ? 'active' : ''} onClick={() => setSubTab('feed')}>
