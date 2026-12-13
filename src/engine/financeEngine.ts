@@ -230,6 +230,7 @@ export function getVariableTransactionsForMonth(
       t.type === 'expense' &&
       t.date.startsWith(yearMonth) &&
       t.fixedExpenseId == null &&
+      !t.isInternalTransfer &&
       !t.recurring &&
       (t.id == null || !paidFixedTxIds.has(t.id))
   )
@@ -371,11 +372,11 @@ export function calculateMonthlySummary(params: {
   )
 
   const manualReceivedIncome = monthTx
-    .filter(t => t.type === 'income' && t.status === 'completed' && (t.id == null || !linkedIncomeTxIds.has(t.id)))
+    .filter(t => t.type === 'income' && !t.isInternalTransfer && t.status === 'completed' && (t.id == null || !linkedIncomeTxIds.has(t.id)))
     .reduce((sum, t) => sum + t.amountCents, 0)
 
   const manualExpectedIncome = monthTx
-    .filter(t => t.type === 'income' && t.status === 'expected' && (t.id == null || !linkedIncomeTxIds.has(t.id)))
+    .filter(t => t.type === 'income' && !t.isInternalTransfer && t.status === 'expected' && (t.id == null || !linkedIncomeTxIds.has(t.id)))
     .reduce((sum, t) => sum + t.amountCents, 0)
 
   const recurringReceivedIncome = recIncomes
@@ -606,7 +607,8 @@ export const DEFAULT_CATEGORY_WEIGHTS: Record<VariableCategory, number> = {
   shopping: 9,
   entertainment: 8,
   health: 7,
-  unexpected: 7,
+  unexpected: 5,
+  pets: 5,
   savings: 5
 }
 

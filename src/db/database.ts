@@ -4,6 +4,7 @@ import type {
   DocumentRecord,
   FinancialConfig,
   FixedExpense,
+  ImportBatch,
   InventoryItem,
   MaintenanceItem,
   MaintenanceLog,
@@ -41,6 +42,7 @@ export class CasaDB extends Dexie {
   maintenanceLogs!: EntityTable<MaintenanceLog, 'id'>
   documents!: EntityTable<DocumentRecord, 'id'>
   shoppingList!: EntityTable<ShoppingItem, 'id'>
+  importBatches!: EntityTable<ImportBatch, 'id'>
 
   constructor(name = 'CasaDatabase') {
     super(name)
@@ -90,6 +92,23 @@ export class CasaDB extends Dexie {
           }
         }
       })
+
+    // Version 4: Fineco import batches and transaction source indexes
+    this.version(4).stores({
+      config: 'id',
+      transactions: '++id,type,date,category,status,fixedExpenseId,source,externalHash,importBatchId',
+      fixedExpenses: '++id,kind,category,frequency,active,paymentDay',
+      budgetSettings: 'category',
+      utilities: '++id,utilityType,periodStart,periodEnd',
+      pelletPurchases: '++id,date,season',
+      pelletUsages: '++id,date,season',
+      inventory: '++id,name,location',
+      maintenanceItems: '++id,deviceType,nextServiceDate,warrantyUntil',
+      maintenanceLogs: '++id,itemId,date,operationType',
+      documents: '++id,relatedType,relatedId,uploadedAt',
+      shoppingList: '++id,section,checked,fromLowStockInventoryId',
+      importBatches: 'id,source,importedAt'
+    })
   }
 }
 
@@ -101,3 +120,4 @@ export async function ensureDefaultConfig(database: CasaDB = db): Promise<Financ
   await database.config.put(DEFAULT_CONFIG)
   return DEFAULT_CONFIG
 }
+

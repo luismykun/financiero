@@ -26,6 +26,7 @@ export type VariableCategory =
   | 'entertainment'
   | 'health'
   | 'unexpected'
+  | 'pets'
   | 'savings'
 
 export const FIXED_CATEGORIES: FixedCategory[] = [
@@ -50,6 +51,7 @@ export const VARIABLE_CATEGORIES: VariableCategory[] = [
   'entertainment',
   'health',
   'unexpected',
+  'pets',
   'savings'
 ]
 
@@ -66,7 +68,24 @@ export interface Transaction {
   recurring?: boolean // legacy v1 compatibility
   frequency?: Frequency
   notes?: string
+  source?: 'manual' | 'fineco'
+  externalHash?: string
+  importBatchId?: string
+  rawDescription?: string
+  isInternalTransfer?: boolean
   createdAt: number
+}
+
+export interface ImportBatch {
+  id: string
+  source: 'fineco'
+  importedAt: number
+  periodLabel?: string
+  accountLast4?: string
+  finalBalanceCents?: number
+  inserted: number
+  updated: number
+  duplicates: number
 }
 
 /**
@@ -259,5 +278,6 @@ export interface BackupPayload {
     maintenanceLogs: MaintenanceLog[]
     documents: DocumentRecord[]
     shoppingList?: ShoppingItem[]
+    importBatches?: ImportBatch[]
   }
 }

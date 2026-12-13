@@ -15,7 +15,8 @@ export async function exportFullBackup(database: CasaDB = db): Promise<BackupPay
     maintenanceItems,
     maintenanceLogs,
     documents,
-    shoppingList
+    shoppingList,
+    importBatches
   ] = await Promise.all([
     database.config.toArray(),
     database.transactions.toArray(),
@@ -28,7 +29,8 @@ export async function exportFullBackup(database: CasaDB = db): Promise<BackupPay
     database.maintenanceItems.toArray(),
     database.maintenanceLogs.toArray(),
     database.documents.toArray(),
-    database.shoppingList.toArray()
+    database.shoppingList.toArray(),
+    database.importBatches.toArray()
   ])
 
   const data = {
@@ -43,7 +45,8 @@ export async function exportFullBackup(database: CasaDB = db): Promise<BackupPay
     maintenanceItems,
     maintenanceLogs,
     documents,
-    shoppingList
+    shoppingList,
+    importBatches
   }
 
   return {
@@ -100,7 +103,8 @@ export function validateBackupPayload(raw: unknown): BackupValidationResult {
           maintenanceItems: [],
           maintenanceLogs: [],
           documents: [],
-          shoppingList: []
+          shoppingList: [],
+          importBatches: []
         }
       }
     }
@@ -158,7 +162,8 @@ export async function restoreFullBackup(
       database.maintenanceItems,
       database.maintenanceLogs,
       database.documents,
-      database.shoppingList
+      database.shoppingList,
+      database.importBatches
     ],
     async () => {
       if (mode === 'replace') {
@@ -174,12 +179,14 @@ export async function restoreFullBackup(
           database.maintenanceItems.clear(),
           database.maintenanceLogs.clear(),
           database.documents.clear(),
-          database.shoppingList.clear()
+          database.shoppingList.clear(),
+          database.importBatches.clear()
         ])
       }
 
       const d = payload.data
       const shopping = d.shoppingList ?? []
+      const batches = d.importBatches ?? []
 
       if (d.config?.length) {
         await database.config.bulkPut(d.config)
@@ -204,6 +211,7 @@ export async function restoreFullBackup(
         if (d.maintenanceLogs.length) await database.maintenanceLogs.bulkPut(d.maintenanceLogs)
         if (d.documents.length) await database.documents.bulkPut(d.documents)
         if (shopping.length) await database.shoppingList.bulkPut(shopping)
+        if (batches.length) await database.importBatches.bulkPut(batches)
       } else {
         const stripId = <T extends { id?: number }>(arr: T[]) => arr.map(({ id: _id, ...rest }) => rest)
         if (d.fixedExpenses.length) await database.fixedExpenses.bulkAdd(stripId(d.fixedExpenses))
@@ -216,6 +224,7 @@ export async function restoreFullBackup(
         if (d.maintenanceLogs.length) await database.maintenanceLogs.bulkAdd(stripId(d.maintenanceLogs))
         if (d.documents.length) await database.documents.bulkAdd(stripId(d.documents))
         if (shopping.length) await database.shoppingList.bulkAdd(stripId(shopping))
+        if (batches.length) await database.importBatches.bulkPut(batches)
       }
 
       count +=
@@ -228,7 +237,8 @@ export async function restoreFullBackup(
         d.maintenanceItems.length +
         d.maintenanceLogs.length +
         d.documents.length +
-        shopping.length
+        shopping.length +
+        batches.length
     }
   )
 
@@ -250,7 +260,8 @@ export async function clearAllData(database: CasaDB = db): Promise<void> {
       database.maintenanceItems,
       database.maintenanceLogs,
       database.documents,
-      database.shoppingList
+      database.shoppingList,
+      database.importBatches
     ],
     async () => {
       await Promise.all([
@@ -264,7 +275,8 @@ export async function clearAllData(database: CasaDB = db): Promise<void> {
         database.maintenanceItems.clear(),
         database.maintenanceLogs.clear(),
         database.documents.clear(),
-        database.shoppingList.clear()
+        database.shoppingList.clear(),
+        database.importBatches.clear()
       ])
       const existing = await database.config.get('default')
       await database.config.put({
