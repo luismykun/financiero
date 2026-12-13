@@ -47,7 +47,11 @@ export function loadAiConfig(): AiCategorizerConfig {
   } catch {
     // ignore corrupted local config
   }
-  return { endpoint: 'https://api.openai.com/v1', model: 'gpt-4o-mini', apiKey: '' }
+  return {
+    endpoint: 'https://generativelanguage.googleapis.com/v1beta/openai',
+    model: 'gemini-2.5-flash',
+    apiKey: ''
+  }
 }
 
 export function saveAiConfig(config: AiCategorizerConfig) {

@@ -226,19 +226,19 @@ export function FinecoImportSection({ lang, onToast }: Props) {
               <div style={{ marginTop: 8 }}>
                 <p className="muted-sm">
                   {isIt
-                    ? 'Opzionale: usa il tuo endpoint compatibile OpenAI e la tua chiave, salvati solo su questo dispositivo. Premendo il pulsante invii data, importo e descrizione (senza IBAN) a quel servizio.'
-                    : 'Opcional: usa tu endpoint compatible con OpenAI y tu clave, guardados solo en este dispositivo. Al pulsar el botón envías fecha, importe y descripción (sin IBAN) a ese servicio.'}
+                    ? 'Opzionale: preset Gemini (endpoint compatibile OpenAI). Incolla la tua chiave API Gemini, salvata solo su questo dispositivo. Premendo il pulsante invii data, importo e descrizione (senza IBAN) a Google.'
+                    : 'Opcional: viene preconfigurado Gemini. Pega tu clave API de Gemini, guardada solo en este dispositivo. Al pulsar el botón envías fecha, importe y descripción (sin IBAN) a Google.'}
                 </p>
                 <input
                   aria-label="Endpoint IA"
-                  placeholder="https://api.openai.com/v1"
+                  placeholder="https://generativelanguage.googleapis.com/v1beta/openai"
                   value={aiConfig.endpoint}
                   onChange={e => setAiConfig(c => ({ ...c, endpoint: e.target.value }))}
                   style={{ width: '100%', marginTop: 6 }}
                 />
                 <input
                   aria-label={isIt ? 'Modello IA' : 'Modelo IA'}
-                  placeholder="gpt-4o-mini"
+                  placeholder="gemini-2.5-flash"
                   value={aiConfig.model}
                   onChange={e => setAiConfig(c => ({ ...c, model: e.target.value }))}
                   style={{ width: '100%', marginTop: 6 }}
