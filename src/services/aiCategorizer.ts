@@ -40,6 +40,24 @@ export const AI_CATEGORIES = [
 
 const STORAGE_KEY = 'casa-ai-categorizer'
 
+/**
+ * Free-tier Gemini models tried in order when one is saturated (503),
+ * rate-limited (429) or unavailable for the project (404). The model
+ * configured in Settings goes first; the rest are automatic fallbacks.
+ */
+export const FREE_MODEL_POOL = [
+  'gemini-3.8-flash',
+  'gemini-3.5-flash-lite',
+  'gemini-3.6-flash',
+  'gemini-3.1-flash-lite',
+  'gemini-4-hydrogen'
+]
+
+function modelPool(config: AiCategorizerConfig): string[] {
+  const preferred = config.model?.trim()
+  return [...new Set([preferred, ...FREE_MODEL_POOL].filter(Boolean))] as string[]
+}
+
 export function loadAiConfig(): AiCategorizerConfig {
   try {
     const raw = localStorage.getItem(STORAGE_KEY)
@@ -72,80 +90,92 @@ export function saveAiConfig(config: AiCategorizerConfig) {
  * own endpoint and API key configured. The key never leaves the device
  * except in the Authorization header to the endpoint the user chose.
  */
-async function fetchAiWithRetry(url: string, init: RequestInit): Promise<Response> {
-  let lastError: unknown = null
-  for (let attempt = 0; attempt < 3; attempt++) {
-    const controller = new AbortController()
-    const timer = setTimeout(() => controller.abort(), 60000)
-    try {
-      const response = await fetch(url, { ...init, signal: controller.signal })
-      if (response.status !== 503 && response.status !== 429) return response
-      lastError = new Error(`La IA respondió ${response.status} (saturada, reintentando)`)
-      if (attempt === 2) return response
-    } catch (error) {
-      lastError = error
-      if (attempt === 2) {
-        throw new Error(
-          error instanceof DOMException && error.name === 'AbortError'
-            ? 'La IA tardó demasiado (60 s). Prueba otra vez.'
-            : 'No se pudo conectar con la IA. Revisa tu conexión y prueba otra vez.'
-        )
-      }
-    } finally {
-      clearTimeout(timer)
-    }
-    await new Promise(resolve => setTimeout(resolve, 2000 * (attempt + 1)))
+async function fetchAiOnce(url: string, init: RequestInit): Promise<Response> {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), 45000)
+  try {
+    return await fetch(url, { ...init, signal: controller.signal })
+  } catch (error) {
+    throw new Error(
+      error instanceof DOMException && error.name === 'AbortError'
+        ? 'La IA tardó demasiado. Prueba otra vez.'
+        : 'No se pudo conectar con la IA. Revisa tu conexión y prueba otra vez.'
+    )
+  } finally {
+    clearTimeout(timer)
   }
-  throw lastError instanceof Error ? lastError : new Error('Error de IA')
+}
+
+/**
+ * Tries each free model in the pool until one answers. Moves to the next
+ * model on saturation (503), rate limit (429) or model unavailable (404);
+ * other errors (bad key, bad request) stop immediately with detail.
+ */
+async function chatJsonWithPool(
+  config: AiCategorizerConfig,
+  system: string,
+  user: string,
+  temperature: number
+): Promise<unknown> {
+  if (!config.endpoint || !config.apiKey) {
+    throw new Error('Configura tu clave de IA en Ajustes')
+  }
+  const base = config.endpoint.replace(/\/$/, '')
+  const failures: string[] = []
+  for (const model of modelPool(config)) {
+    const response = await fetchAiOnce(`${base}/chat/completions`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${config.apiKey}`
+      },
+      body: JSON.stringify({
+        model,
+        temperature,
+        response_format: { type: 'json_object' },
+        messages: [
+          { role: 'system', content: system },
+          { role: 'user', content: user }
+        ]
+      })
+    })
+    if (response.ok) {
+      const data = await response.json()
+      const content = data?.choices?.[0]?.message?.content
+      if (typeof content !== 'string') throw new Error('Respuesta de IA no válida')
+      return JSON.parse(content)
+    }
+    const detail = await response.text().catch(() => '')
+    failures.push(`${model}: ${response.status}`)
+    if (![404, 429, 503].includes(response.status)) {
+      throw new Error(
+        `La IA respondió ${response.status}${detail ? `: ${detail.slice(0, 180)}` : ''}`
+      )
+    }
+  }
+  throw new Error(
+    `Todos los modelos gratuitos están saturados ahora (${failures.join(', ')}). Prueba en unos minutos.`
+  )
 }
 
 export async function categorizeWithAi(
   config: AiCategorizerConfig,
   movements: AiMovementInput[]
 ): Promise<Record<string, string>> {
-  if (!config.endpoint || !config.model || !config.apiKey) {
-    throw new Error('Configura endpoint, modelo y clave API de IA')
-  }
-  const base = config.endpoint.replace(/\/$/, '')
-  const response = await fetchAiWithRetry(`${base}/chat/completions`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${config.apiKey}`
-    },
-    body: JSON.stringify({
-      model: config.model,
-      temperature: 0,
-      response_format: { type: 'json_object' },
-      messages: [
-        {
-          role: 'system',
-          content:
-            'Clasificas movimientos bancarios italianos de un hogar en categorías fijas. ' +
-            `Categorías válidas: ${AI_CATEGORIES.join(', ')}. ` +
-            'Contexto: el titular mueve dinero entre sus cuentas; la financiación desde la cuenta del salario es "transfer", ' +
-            'los envíos para los perros son "pets", la previsión/pensión es "savings" y la hipoteca es "loans". ' +
-            'Responde solo JSON con la forma {"categorias": {"<hash>": "<categoria>"}}.'
-        },
-        {
-          role: 'user',
-          content: JSON.stringify(movements)
-        }
-      ]
-    })
-  })
-  if (!response.ok) {
-    const detail = await response.text().catch(() => '')
-    throw new Error(`La IA respondió ${response.status}${detail ? `: ${detail.slice(0, 180)}` : ''}`)
-  }
-  const data = await response.json()
-  const content = data?.choices?.[0]?.message?.content
-  if (typeof content !== 'string') throw new Error('Respuesta de IA no válida')
-  const parsed = JSON.parse(content)
+  const parsed = (await chatJsonWithPool(
+    config,
+    'Clasificas movimientos bancarios italianos de un hogar en categorías fijas. ' +
+      `Categorías válidas: ${AI_CATEGORIES.join(', ')}. ` +
+      'Contexto: el titular mueve dinero entre sus cuentas; la financiación desde la cuenta del salario es "transfer", ' +
+      'los envíos para los perros son "pets", la previsión/pensión es "savings" y la hipoteca es "loans". ' +
+      'Responde solo JSON con la forma {"categorias": {"<hash>": "<categoria>"}}.',
+    JSON.stringify(movements),
+    0
+  )) as { categorias?: Record<string, string>; categories?: Record<string, string> }
   const raw = parsed.categorias ?? parsed.categories ?? parsed
   const result: Record<string, string> = {}
   for (const movement of movements) {
-    const category = raw?.[movement.hash]
+    const category = (raw as Record<string, string>)?.[movement.hash]
     if (typeof category === 'string' && (AI_CATEGORIES as readonly string[]).includes(category)) {
       result[movement.hash] = category
     }
@@ -154,34 +184,7 @@ export async function categorizeWithAi(
 }
 
 async function chatJson(config: AiCategorizerConfig, system: string, user: string): Promise<unknown> {
-  if (!config.endpoint || !config.model || !config.apiKey) {
-    throw new Error('Configura tu clave de IA en Ajustes')
-  }
-  const base = config.endpoint.replace(/\/$/, '')
-  const response = await fetchAiWithRetry(`${base}/chat/completions`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${config.apiKey}`
-    },
-    body: JSON.stringify({
-      model: config.model,
-      temperature: 0.4,
-      response_format: { type: 'json_object' },
-      messages: [
-        { role: 'system', content: system },
-        { role: 'user', content: user }
-      ]
-    })
-  })
-  if (!response.ok) {
-    const detail = await response.text().catch(() => '')
-    throw new Error(`La IA respondió ${response.status}${detail ? `: ${detail.slice(0, 180)}` : ''}`)
-  }
-  const data = await response.json()
-  const content = data?.choices?.[0]?.message?.content
-  if (typeof content !== 'string') throw new Error('Respuesta de IA no válida')
-  return JSON.parse(content)
+  return chatJsonWithPool(config, system, user, 0.4)
 }
 
 export async function testAiConnection(config: AiCategorizerConfig): Promise<void> {

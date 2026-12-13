@@ -52,8 +52,8 @@ export function AiSettingsSection({ lang, onToast }: Props) {
       </h2>
       <p className="muted-sm">
         {isIt
-          ? 'Una sola chiave per tutta l’app: categorie dei movimenti Fineco, menù settimanale, lista della spesa e budget. La chiave resta solo su questo dispositivo e non entra nei backup. I dati si inviano a Google solo quando premi un pulsante IA.'
-          : 'Una sola clave para toda la app: categorías de movimientos Fineco, menú semanal, lista de la compra y presupuesto. La clave queda solo en este dispositivo y no entra en las copias de seguridad. Los datos se envían a Google solo cuando pulsas un botón de IA.'}
+          ? 'Una sola chiave per tutta l’app: categorie Fineco, menù settimanale, lista della spesa, budget e analisi risparmi. Se un modello gratuito è saturo, prova automaticamente con gli altri. La chiave resta solo su questo dispositivo.'
+          : 'Una sola clave para toda la app: categorías Fineco, menú semanal, lista de la compra, presupuesto y análisis de ahorro. Si un modelo gratuito está saturado, prueba automáticamente con los demás. La clave queda solo en este dispositivo.'}
       </p>
       <input
         aria-label={isIt ? 'Chiave API Gemini' : 'Clave API de Gemini'}
@@ -66,7 +66,7 @@ export function AiSettingsSection({ lang, onToast }: Props) {
       <div className="two-col" style={{ marginTop: 8 }}>
         <input
           aria-label={isIt ? 'Modello IA' : 'Modelo IA'}
-          placeholder="gemini-3.8-flash"
+          placeholder="gemini-3.8-flash (preferido)"
           value={config.model}
           onChange={e => update({ model: e.target.value })}
         />
