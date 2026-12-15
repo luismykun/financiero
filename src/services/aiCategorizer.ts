@@ -354,3 +354,36 @@ export async function explainBillForecastWithAi(
   )) as { explanation?: string }
   return String(parsed.explanation ?? '')
 }
+
+export interface AiBillFields {
+  utilityType?: string
+  provider?: string
+  periodStart?: string
+  periodEnd?: string
+  dueDate?: string
+  consumption?: number
+  totalEuros?: number
+  oneOffEuros?: number
+  estimated?: boolean
+}
+
+/**
+ * Fallback extraction for bills the local parser does not recognize.
+ * Caller must pass text already cleaned of identifiers (IBAN, fiscal
+ * code, POD, long numbers). Result only fills an editable preview.
+ */
+export async function extractBillWithAi(
+  config: AiCategorizerConfig,
+  cleanedText: string
+): Promise<AiBillFields> {
+  const parsed = (await chatJson(
+    config,
+    'Extraes los campos de una factura italiana de servicios (luz, gas, agua, fibra). ' +
+      'Responde solo JSON con: utilityType ("electricity"|"gas"|"water"|"internet"|"other"), ' +
+      'provider, periodStart y periodEnd y dueDate en YYYY-MM-DD, consumption número, ' +
+      'totalEuros número, oneOffEuros número (activación/depósito/trabajos únicos, sin IVA si no se sabe), ' +
+      'estimated booleano. Omite campos que no aparezcan. No inventes cifras.',
+    cleanedText
+  )) as AiBillFields
+  return parsed ?? {}
+}

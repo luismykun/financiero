@@ -54,6 +54,8 @@ import type {
 } from '../types/models'
 import { ShoppingKitchenSection } from './ShoppingKitchenSection'
 import { BillForecastCard } from './BillForecastCard'
+import { cleanBillTextForAi, extractPdfText, parseBillText, type ParsedBill } from '../engine/billPdf'
+import { extractBillWithAi, loadAiConfig } from '../services/aiCategorizer'
 
 export type HouseSection =
   | 'shopping'
@@ -115,6 +117,66 @@ export function HouseTab({
   const [uEstimated, setUEstimated] = useState(false)
 
   const utilityStats = useMemo(() => analyzeUtilities(utilities), [utilities])
+
+  const [billPdfBusy, setBillPdfBusy] = useState(false)
+  const [billPdfMsg, setBillPdfMsg] = useState('')
+
+  function applyParsedBill(b: ParsedBill) {
+    if (b.utilityType !== 'other') setUType(b.utilityType)
+    if (b.provider) setUProvider(b.provider)
+    if (b.periodStart) setUStart(b.periodStart)
+    if (b.periodEnd) setUEnd(b.periodEnd)
+    if (b.dueDate) setUDue(b.dueDate)
+    if (b.consumption != null) setUCons(String(b.consumption).replace('.', ','))
+    if (b.totalCents != null) setUTotal((b.totalCents / 100).toFixed(2).replace('.', ','))
+    if (b.oneOffCents != null) setUOneOff((b.oneOffCents / 100).toFixed(2).replace('.', ','))
+    setUEstimated(Boolean(b.estimated))
+  }
+
+  async function onBillPdf(file: File) {
+    setBillPdfBusy(true)
+    setBillPdfMsg('')
+    try {
+      const text = await extractPdfText(file)
+      let parsed = parseBillText(text)
+      if (parsed.confidence < 3 || parsed.totalCents == null) {
+        const config = loadAiConfig()
+        if (config.apiKey) {
+          const ai = await extractBillWithAi(config, cleanBillTextForAi(text))
+          parsed = {
+            utilityType: (['electricity','gas','water','internet','other'].includes(ai.utilityType ?? '')
+              ? ai.utilityType : parsed.utilityType) as UtilityType,
+            provider: ai.provider ?? parsed.provider,
+            periodStart: ai.periodStart ?? parsed.periodStart,
+            periodEnd: ai.periodEnd ?? parsed.periodEnd,
+            dueDate: ai.dueDate ?? parsed.dueDate,
+            consumption: ai.consumption ?? parsed.consumption,
+            totalCents: ai.totalEuros != null ? Math.round(ai.totalEuros * 100) : parsed.totalCents,
+            oneOffCents: ai.oneOffEuros != null ? Math.round(ai.oneOffEuros * 100) : parsed.oneOffCents,
+            estimated: ai.estimated ?? parsed.estimated,
+            confidence: 4
+          }
+        }
+      }
+      if (parsed.totalCents == null) {
+        setBillPdfMsg(isIt
+          ? 'Non ho riconosciuto questa bolletta. Compila i campi a mano qui sotto.'
+          : 'No reconocí esta factura. Completa los campos a mano aquí abajo.')
+        return
+      }
+      applyParsedBill(parsed)
+      setBillPdfMsg(isIt
+        ? 'Bolletta letta: controlla i campi e premi Salva. Il PDF resta sul tuo telefono.'
+        : 'Factura leída: revisa los campos y pulsa Guardar. El PDF se queda en tu teléfono.')
+    } catch {
+      setBillPdfMsg(isIt
+        ? 'Non sono riuscito a leggere il PDF. Compila i campi a mano.'
+        : 'No pude leer el PDF. Completa los campos a mano.')
+    } finally {
+      setBillPdfBusy(false)
+    }
+  }
+
 
   async function addUtility(e: React.FormEvent) {
     e.preventDefault()
@@ -488,6 +550,24 @@ export function HouseTab({
 
           <section className="card">
             <h2>{isIt ? 'Registra lettura o bolletta' : 'Registrar lectura o factura'}</h2>
+            <label className="primary full" style={{ textAlign: 'center', cursor: 'pointer' }}>
+              <Upload size={16} />{' '}
+              {billPdfBusy
+                ? isIt ? 'Leggo la bolletta…' : 'Leyendo la factura…'
+                : isIt ? 'Carica PDF bolletta' : 'Subir PDF de la factura'}
+              <input
+                type="file"
+                accept="application/pdf"
+                hidden
+                disabled={billPdfBusy}
+                onChange={e => {
+                  const f = e.target.files?.[0]
+                  if (f) void onBillPdf(f)
+                  e.target.value = ''
+                }}
+              />
+            </label>
+            {billPdfMsg && <p className="muted">{billPdfMsg}</p>}
             <form className="stack-sm" onSubmit={addUtility}>
               <div className="two-col">
                 <label>
