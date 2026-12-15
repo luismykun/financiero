@@ -147,7 +147,7 @@ export interface ShoppingItem {
   createdAt: number
 }
 
-export type UtilityType = 'electricity' | 'gas' | 'water'
+export type UtilityType = 'electricity' | 'gas' | 'water' | 'internet' | 'other'
 
 export interface UtilityRecord {
   id?: number
@@ -161,6 +161,12 @@ export interface UtilityRecord {
   unitPriceCents: number
   fixedChargeCents: number
   totalCents: number
+  /** One-off part of the bill (activation, deposit, technical work): excluded from forecasts. */
+  oneOffCents?: number
+  /** Charge/due date YYYY-MM-DD, for the upcoming-charge warning. */
+  dueDate?: string
+  /** True when consumption is estimated, not a real reading. */
+  estimated?: boolean
   provider?: string
   notes?: string
   createdAt: number

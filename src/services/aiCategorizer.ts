@@ -322,3 +322,35 @@ export async function analyzeFinancesWithAi(
       : []
   }
 }
+
+/**
+ * Plain-language explanation of the deterministic bill forecast.
+ * Only aggregates are sent (service, monthly cost, next charge), never
+ * account data. Without a key the local forecast still works on its own.
+ */
+export async function explainBillForecastWithAi(
+  config: AiCategorizerConfig,
+  input: {
+    lang: 'es' | 'it'
+    setAsideMonthlyCents: number
+    services: Array<{
+      utilityType: string
+      monthlyCents: number
+      nextBillCents: number
+      lastVsForecastPercent: number | null
+      estimatedReading: boolean
+    }>
+    nextCharge?: { utilityType: string; dueDate: string; totalCents: number }
+  }
+): Promise<string> {
+  const parsed = (await chatJson(
+    config,
+    'Explicas en lenguaje muy simple, en el idioma indicado (es o it), cuánto debe apartar un hogar ' +
+      'cada mes para sus facturas de servicios según la previsión calculada por la app. ' +
+      'Máximo 3 frases cortas: cuánto apartar, qué servicio pesa más y un consejo práctico ' +
+      '(por ejemplo enviar la autolettura si el consumo es estimado). No inventes cifras: usa solo las de la entrada, en euros. ' +
+      'Responde solo JSON: {"explanation":"..."}',
+    JSON.stringify(input)
+  )) as { explanation?: string }
+  return String(parsed.explanation ?? '')
+}

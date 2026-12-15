@@ -53,6 +53,7 @@ import type {
   UtilityType
 } from '../types/models'
 import { ShoppingKitchenSection } from './ShoppingKitchenSection'
+import { BillForecastCard } from './BillForecastCard'
 
 export type HouseSection =
   | 'shopping'
@@ -109,6 +110,9 @@ export function HouseTab({
   const [uFixed, setUFixed] = useState('')
   const [uTotal, setUTotal] = useState('')
   const [uProvider, setUProvider] = useState('')
+  const [uDue, setUDue] = useState('')
+  const [uOneOff, setUOneOff] = useState('')
+  const [uEstimated, setUEstimated] = useState(false)
 
   const utilityStats = useMemo(() => analyzeUtilities(utilities), [utilities])
 
@@ -138,6 +142,9 @@ export function HouseTab({
       unitPriceCents,
       fixedChargeCents,
       totalCents,
+      oneOffCents: uOneOff ? parseAmountToCents(uOneOff) : undefined,
+      dueDate: uDue || undefined,
+      estimated: uEstimated || undefined,
       provider: uProvider.trim() || undefined,
       createdAt: Date.now()
     })
@@ -145,6 +152,9 @@ export function HouseTab({
     setUCurr('')
     setUCons('')
     setUTotal('')
+    setUDue('')
+    setUOneOff('')
+    setUEstimated(false)
     onToast(isIt ? 'Lettura/bolletta registrata' : 'Lectura/factura registrada')
   }
 
@@ -420,6 +430,7 @@ export function HouseTab({
       {/* ================= F. ELECTRICITY, GAS AND WATER ================= */}
       {section === 'utilities' && (
         <>
+          <BillForecastCard lang={lang} utilities={utilities} />
           <div className="three-col">
             {(['electricity', 'gas', 'water'] as UtilityType[]).map(type => {
               const st = utilityStats[type]
@@ -485,6 +496,8 @@ export function HouseTab({
                     <option value="electricity">{getUtilityLabel('electricity', lang)}</option>
                     <option value="gas">{getUtilityLabel('gas', lang)}</option>
                     <option value="water">{getUtilityLabel('water', lang)}</option>
+                    <option value="internet">{getUtilityLabel('internet', lang)}</option>
+                    <option value="other">{getUtilityLabel('other', lang)}</option>
                   </select>
                 </label>
                 <label>
@@ -574,6 +587,29 @@ export function HouseTab({
                   />
                 </label>
               </div>
+              <div className="three-col">
+                <label>
+                  {isIt ? 'Scadenza/addebito' : 'Vencimiento/cargo'}
+                  <input type="date" value={uDue} onChange={e => setUDue(e.target.value)} />
+                </label>
+                <label>
+                  {isIt ? 'Costi una tantum (€)' : 'Costes únicos (€)'}
+                  <input
+                    value={uOneOff}
+                    onChange={e => setUOneOff(e.target.value)}
+                    inputMode="decimal"
+                    placeholder="attivazione, deposito…"
+                  />
+                </label>
+                <label>
+                  {isIt ? 'Consumo stimato' : 'Consumo estimado'}
+                  <input
+                    type="checkbox"
+                    checked={uEstimated}
+                    onChange={e => setUEstimated(e.target.checked)}
+                  />
+                </label>
+              </div>
               <button className="primary full" type="submit">
                 <Plus size={16} /> {isIt ? 'Salva bolletta' : 'Guardar factura'}
               </button>
@@ -591,7 +627,11 @@ export function HouseTab({
                       ? '💡'
                       : u.utilityType === 'gas'
                         ? '🔥'
-                        : '💧'}
+                        : u.utilityType === 'water'
+                          ? '💧'
+                          : u.utilityType === 'internet'
+                            ? '🌐'
+                            : '🧾'}
                   </span>
                   <div className="tx-main">
                     <b>

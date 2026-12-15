@@ -29,7 +29,7 @@ function periodDays(start: string, end: string): number {
 }
 
 export function analyzeUtilities(records: UtilityRecord[]): Record<UtilityType, UtilityStats> {
-  const types: UtilityType[] = ['electricity', 'gas', 'water']
+  const types: UtilityType[] = ['electricity', 'gas', 'water', 'internet', 'other']
   const result = {} as Record<UtilityType, UtilityStats>
 
   for (const utilityType of types) {

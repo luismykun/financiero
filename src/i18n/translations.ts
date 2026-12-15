@@ -125,8 +125,8 @@ const FREQUENCY_LABELS: Record<Language, Record<Frequency, string>> = {
 }
 
 const UTILITY_LABELS: Record<Language, Record<UtilityType, string>> = {
-  es: { electricity: 'Electricidad', gas: 'Gas', water: 'Agua' },
-  it: { electricity: 'Elettricità', gas: 'Gas', water: 'Acqua' }
+  es: { electricity: 'Electricidad', gas: 'Gas', water: 'Agua', internet: 'Fibra/Internet', other: 'Otro' },
+  it: { electricity: 'Elettricità', gas: 'Gas', water: 'Acqua', internet: 'Fibra/Internet', other: 'Altro' }
 }
 
 const DEVICE_LABELS: Record<Language, Record<DeviceType, string>> = {
